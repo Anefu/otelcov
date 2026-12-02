@@ -638,11 +638,13 @@ Chosen while building the report page (decision 49):
 git fetch origin '+refs/heads/deps/main:refs/remotes/origin/deps/main'
 git checkout origin/deps/main -- $(git ls-tree -r --name-only origin/deps/main | grep -E '(^|/)go\.(mod|sum)$|^go\.work\.sum$') && git reset -q .
 git archive origin/deps/main vendor cmd/otelcov-plugin-otelcol-contrib-0.134/vendor | tar -x
-GOFLAGS=-mod=vendor go test ./...    # the workspace; tests that run scenarios build both plugins
+# Every workspace module (./... alone is only the core); tests that run scenarios build both plugins
+GOFLAGS=-mod=vendor go test ./... ./internal/kit/... ./internal/plugins/otelcolcontrib/... ./pkg/plugin/... ./cmd/otelcov-plugin-otelcol-contrib-0.139/...
 ```
 
 - To use a new dependency: add it to the module's `go.mod` and its pins (`internal/deps/tools.go` for the core, `internal/plugins/otelcolcontrib/deps.go` for the plugin), push, wait for the workflow, fetch again, then commit the `go.mod`/`go.sum` files from the deps branch (they're verified by CI).
 - **Vendored copies of local modules go stale**: the 0.134 build vendors the kit, the protocol and the plugin code as copies, so after editing them, refresh its `vendor/` from the next deps branch (or copy the edited files into `cmd/otelcov-plugin-otelcol-contrib-0.134/vendor/github.com/Anefu/otelcov/...`) before building it. The workspace reads its own modules from disk.
+- **The plugin code at 0.134**: CI runs `go test github.com/Anefu/otelcov/internal/plugins/otelcolcontrib/... github.com/Anefu/otelcov/internal/kit/...` in `cmd/otelcov-plugin-otelcol-contrib-0.134` with `GOWORK=off`. Offline that runs nothing, since vendored copies have no tests: copy the module to a scratch directory, copy the kit's, protocol's and plugin code's files (tests and testdata included) over their vendored copies, add `github.com/Anefu/otelcov/internal/kit/nodes/nodetest` to the kit's packages in `vendor/modules.txt`, and run it there.
 - **Never `go work sync`**: it writes the workspace's versions into every module's `go.mod`, raising the plugin code's lowest versions to 0.139.
 - With normal network access (e.g. on a laptop or in CI), plain `go test ./...` works; vendoring isn't needed.
 

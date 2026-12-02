@@ -26,7 +26,9 @@ jobs:
           for m in pkg/plugin internal/kit internal/plugins/otelcolcontrib cmd/otelcov-plugin-otelcol-contrib-0.134 cmd/otelcov-plugin-otelcol-contrib-0.139 .; do
             (cd "$m" && GOWORK=off go mod tidy)
           done
-          git diff --exit-code $(git ls-files '*go.mod' '*go.sum')
+          # A module's go.sum that isn't committed shows up as untracked.
+          git add -N $(find . -path ./.git -prune -o \( -name go.mod -o -name go.sum \) -print)
+          git diff --exit-code
 
       - name: Check the generated plugin protocol code is current
         run: |
@@ -38,9 +40,9 @@ jobs:
 
       # The workspace (go.work): the core, the kit, the plugin protocol, and
       # the plugin code at collector-contrib 0.139.
-      - run: go vet ./...
+      - run: go vet ./... ./internal/kit/... ./internal/plugins/otelcolcontrib/... ./pkg/plugin/... ./cmd/otelcov-plugin-otelcol-contrib-0.139/...
       # Tests that run scenarios build the stage plugins first (internal/plugintest).
-      - run: go test ./...
+      - run: go test ./... ./internal/kit/... ./internal/plugins/otelcolcontrib/... ./pkg/plugin/... ./cmd/otelcov-plugin-otelcol-contrib-0.139/...
       # The plugin code and the kit again, at collector-contrib 0.134, as the
       # 0.134 build links them (decision 76).
       - name: Test the plugin at collector-contrib 0.134

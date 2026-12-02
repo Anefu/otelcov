@@ -1,4 +1,5 @@
 # Vendored dependencies live on deps/<branch> branches, never on source branches.
 /vendor/
+/cmd/*/vendor/
 # Binaries from `go build -o bin/ ./cmd/...`.
 /bin/

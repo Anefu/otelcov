@@ -48,7 +48,7 @@ items:
 
 // Hand-written fixtures must use only known fields, so typos don't hide.
 func TestFixturesHaveNoUnknownFields(t *testing.T) {
-	paths, _ := filepath.Glob("../../testdata/*/k8s/*.yaml")
+	paths, _ := filepath.Glob("../../../testdata/*/k8s/*.yaml")
 	if len(paths) == 0 {
 		t.Fatal("no fixture pods found")
 	}

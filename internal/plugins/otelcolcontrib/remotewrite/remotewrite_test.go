@@ -54,6 +54,25 @@ func item(id, name string, kind pmetric.MetricType, temporality pmetric.Aggregat
 	return unit.Metric{ID: lineage.SignalID(id), Data: md}
 }
 
+// collapses reports whether the linked exporter collapses repeated
+// underscores in label names, as it does from collector-contrib 0.137. The
+// plugin code is tested at every version a build pins (decision 76): 0.139,
+// and 0.134, where it doesn't. Test binaries carry no module versions, so
+// the exporter's own answer says which one this is.
+func collapses(t *testing.T) bool {
+	t.Helper()
+	n, err := New(context.Background(), "probe", "prometheusremotewrite", nil, lineage.NewIDs("c"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.Shutdown(context.Background())
+	l, err := n.label(context.Background(), "a..b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l == "a_b"
+}
+
 func run(t *testing.T, raw map[string]any, in ...unit.Metric) graph.Output {
 	t.Helper()
 	ctx := context.Background()
@@ -153,9 +172,26 @@ func TestResourceLabels(t *testing.T) {
 			continue
 		}
 		attrs := e.Detail["resource_attributes"].(map[string]any)
-		for attr, want := range map[string]string{"_private": "key_private", "a..b": "a_b", "ünï": "key_n_"} {
+		// From 0.137 the exporter collapses repeated underscores.
+		ab := "a_b"
+		if !collapses(t) {
+			ab = "a__b"
+		}
+		for attr, want := range map[string]string{"_private": "key_private", "a..b": ab, "ünï": "key_n_"} {
 			if attrs[attr] != want {
 				t.Errorf("%s becomes %q, want %q", attr, attrs[attr], want)
+			}
+		}
+		// And they are the labels the same exporter sends when it converts
+		// resource attributes.
+		conv := run(t, map[string]any{"resource_to_telemetry_conversion": map[string]any{"enabled": true}, "target_info": map[string]any{"enabled": false}}, it)
+		if len(conv.Items) != 1 {
+			t.Fatalf("converted: %v", names(conv))
+		}
+		sent := unit.SeriesLabels(conv.Items[0].Data)
+		for attr, l := range attrs {
+			if !sent.Has(l.(string)) {
+				t.Errorf("%s: label %q isn't among those sent with the conversion on: %s", attr, l, sent)
 			}
 		}
 		return
@@ -189,6 +225,19 @@ func TestNativeHistograms(t *testing.T) {
 			raw["protobuf_message"] = "io.prometheus.write.v2.Request"
 		}
 		out := run(t, raw, item("s1", "rpc.duration", pmetric.MetricTypeExponentialHistogram, pmetric.AggregationTemporalityCumulative))
+		if rw2 && !collapses(t) {
+			// The 0.134 build: remote write 2 sends exponential histograms
+			// from 0.135; before, the exporter sends none, so the item is
+			// dropped.
+			dropped := false
+			for _, e := range out.Events {
+				dropped = dropped || e.Action == lineage.Dropped && e.Signal == "s1"
+			}
+			if !dropped {
+				t.Errorf("rw2 at 0.134: want s1 dropped, got %v %+v", names(out), out.Events)
+			}
+			continue
+		}
 		found := false
 		for _, it := range out.Items {
 			if unit.SeriesLabels(it.Data).Get("__name__") != "rpc_duration_bytes" {
