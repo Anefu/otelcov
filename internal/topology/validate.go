@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/Anefu/otelcov/internal/collector"
+	"github.com/Anefu/otelcov/internal/nodes/mimir"
 )
 
 // Severity of a validation problem.
@@ -122,7 +123,11 @@ func Validate(f *File) *Validation {
 
 	for _, name := range Names(f.Backends) {
 		b := f.Backends[name]
-		if b.Type != "mimir-otlp" {
+		switch b.Type {
+		case mimir.Type:
+		case "mimir-otlp":
+			add(Fatal, name, "backend type %q is now %q: one Mimir backend takes OTLP from otlphttp exporters and remote write from prometheusremotewrite exporters", b.Type, mimir.Type)
+		default:
 			add(Fatal, name, "backend type %q isn't supported yet", b.Type)
 		}
 		if _, err := os.Stat(b.Config); err != nil {
@@ -224,10 +229,7 @@ func checkJoin(f *File, configs map[string]*collector.Config, from Endpoint, exp
 	typ := collector.Type(from.ID)
 	endpoint, _ := exp["endpoint"].(string)
 	if to.Backend != "" {
-		if f.Backends[to.Backend].Type == "mimir-otlp" && typ != "otlphttp" {
-			return fmt.Sprintf("Mimir's OTLP endpoint takes OTLP over HTTP, but %s is a %s exporter", from.ID, typ)
-		}
-		return ""
+		return checkBackendJoin(f.Backends[to.Backend], to.Backend, from, typ, exp)
 	}
 	cfg, ok := configs[to.Collector]
 	if !ok {
@@ -275,6 +277,39 @@ func checkJoin(f *File, configs map[string]*collector.Config, from Endpoint, exp
 	}
 	if ePort != "" && ePort != rPort {
 		return fmt.Sprintf("%s sends to port %s, but receiver %s/%s listens on port %s", from.ID, ePort, to.Collector, to.ID, rPort)
+	}
+	return ""
+}
+
+// checkBackendJoin compares an exporter with the Mimir backend it's joined
+// to (decision 75): Mimir takes OTLP over HTTP on /otlp and remote write on
+// /api/v1/push, and stores what an exporter sends as the tenant it names.
+func checkBackendJoin(b Backend, name string, from Endpoint, typ string, exp map[string]any) string {
+	if b.Type != mimir.Type {
+		return ""
+	}
+	endpoint, _ := exp["endpoint"].(string)
+	switch typ {
+	case "otlphttp":
+		if e, _ := exp["metrics_endpoint"].(string); e != "" {
+			endpoint = e
+		}
+		if strings.Contains(endpoint, "/api/v1/push") {
+			return fmt.Sprintf("%s sends OTLP to %s, which looks like Mimir's remote-write endpoint; Mimir takes OTLP on /otlp", from.ID, endpoint)
+		}
+	case RemoteWriteExporter:
+		if strings.Contains(endpoint, "/otlp") {
+			return fmt.Sprintf("%s sends remote write to %s, which looks like Mimir's OTLP endpoint; Mimir takes remote write on /api/v1/push", from.ID, endpoint)
+		}
+	default:
+		return fmt.Sprintf("Mimir takes OTLP over HTTP (otlphttp exporters) and remote write (prometheusremotewrite exporters), but %s is a %s exporter", from.ID, typ)
+	}
+	headers, _ := exp["headers"].(map[string]any)
+	for k, v := range headers {
+		tenant, _ := v.(string)
+		if strings.EqualFold(k, "X-Scope-OrgID") && b.Tenant != "" && tenant != b.Tenant && !collector.Unresolved(tenant) {
+			return fmt.Sprintf("%s sends as tenant %q (%s), but the topology says %s's tenant is %q", from.ID, tenant, k, name, b.Tenant)
+		}
 	}
 	return ""
 }

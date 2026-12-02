@@ -15,9 +15,9 @@ import (
 // processors and exporters, in the order data goes through them, following
 // joins from the tapped collectors. Node IDs match the runner's lineage node
 // names. Backends that exporters are joined to are included; what reads them
-// is added by the caller. procNote notes a processor type in a collector,
-// as Runner.ProcessorNote does.
-func Flow(f *File, v *Validation, procNote func(collector, typ string) string) (flowgraph.Graph, error) {
+// is added by the caller. notes notes a processor, or an exporter that runs
+// as a stage, in a collector, as Runner.Note does.
+func Flow(f *File, v *Validation, notes func(collector, kind, typ string) string) (flowgraph.Graph, error) {
 	var g flowgraph.Graph
 	g.AddNode(flowgraph.Node{ID: source.Name, Group: "source", Label: "Tap recording", Kind: flowgraph.Source})
 	g.AddNode(flowgraph.Node{ID: sdkenv.Name, Group: "source", Label: "SDK environment", Kind: flowgraph.Source,
@@ -54,7 +54,7 @@ func Flow(f *File, v *Validation, procNote func(collector, typ string) string) (
 			for _, id := range p.Processors {
 				name := processorName(cfg, c, coll, pid, id)
 				g.AddNode(flowgraph.Node{ID: name, Group: coll, Label: strings.TrimPrefix(name, coll+"/"),
-					Kind: flowgraph.Processor, Note: procNote(coll, collector.Type(id))})
+					Kind: flowgraph.Processor, Note: notes(coll, "processor", collector.Type(id))})
 				g.AddEdge(flowgraph.Edge{From: prev, To: name, Note: edgeNote})
 				prev, edgeNote = name, ""
 			}
@@ -62,8 +62,11 @@ func Flow(f *File, v *Validation, procNote func(collector, typ string) string) (
 			for _, exp := range p.Exporters {
 				name := exporterName(coll, exp)
 				n := flowgraph.Node{ID: name, Group: coll, Label: exp, Kind: flowgraph.Exporter}
-				if external[coll+"/exporters/"+exp] {
+				switch {
+				case external[coll+"/exporters/"+exp]:
 					n.Note = "external: data leaves the modeled system"
+				case collector.Type(exp) == RemoteWriteExporter:
+					n.Note = notes(coll, "exporter", RemoteWriteExporter)
 				}
 				g.AddNode(n)
 				g.AddEdge(flowgraph.Edge{From: prev, To: name, Note: edgeNote})
@@ -120,14 +123,14 @@ func BackendFlowNode(backend, typ string) flowgraph.Node {
 	return n
 }
 
-// ProcessorNote is the flow graph's note for a processor type in a
+// Note is the flow graph's note for a component kind and type in a
 // collector, from the plugin that models the collector.
-func (r *Runner) ProcessorNote(coll, typ string) string {
+func (r *Runner) Note(coll, kind, typ string) string {
 	p := r.plugins[coll]
 	if p == nil {
 		return pluginhost.NotModeled
 	}
-	return p.Info().ProcessorNote(typ)
+	return p.Info().Note(kind, typ)
 }
 
 func usesAny(list []string, set map[string]bool) bool {

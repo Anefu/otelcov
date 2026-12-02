@@ -151,7 +151,7 @@ func Run(ctx context.Context, s *Scenario) (*Result, error) {
 		return nil, err
 	}
 
-	flow, err := topology.Flow(topo, val, runner.ProcessorNote)
+	flow, err := topology.Flow(topo, val, runner.Note)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +164,7 @@ func Run(ctx context.Context, s *Scenario) (*Result, error) {
 			return nil, fmt.Errorf("backend %s: %w", name, err)
 		}
 		res.Problems = append(res.Problems, topology.Problem{Severity: topology.Warning, Where: name, Message: limits.Assumption()})
-		backend := mimir.New(name, limits)
+		backend := mimir.New(name, limits).RemoteWrite(runner.RemoteWrite)
 		log.SetStage(backend.Name(), mimir.Fidelity(topo.Backends[name].Version))
 		series, err := graph.Process(ctx, []graph.MetricsNode{backend}, runner.Delivered[name], log)
 		if err != nil {

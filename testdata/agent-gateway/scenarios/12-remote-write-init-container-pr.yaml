@@ -1,0 +1,17 @@
+# 04's PR, with the gateway writing by remote write (10): the exporter turns
+# every resource attribute into a label, so the missing k8s.container.name
+# is a missing k8s_container_name, and the diagnosis still names
+# k8sattributes.
+name: 12-remote-write-init-container-pr
+description: "A PR adds an istio-init init container to vllm-chat; the gateway writes by remote write."
+eval_time: 2026-10-23T10:00:30Z
+
+data:
+  snapshot: ../recordings/staging.meta.yaml
+
+config:
+  pods: ../k8s/pods-init-container.yaml
+  topology: ../topology-remote-write.yaml
+
+requirements: ../requirements/vllm.yaml
+expected: ../expected/12-remote-write-init-container-pr.report.json

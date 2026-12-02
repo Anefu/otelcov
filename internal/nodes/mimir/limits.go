@@ -19,35 +19,38 @@ var modelledLimits = map[string]bool{
 	"label_value_length_over_limit_strategy":        true,
 }
 
-// unmodelledLimit changes what Mimir stores from OTLP, or how its rules run,
-// and otelcov doesn't model it: unless it has Mimir's default, answers that
-// go through the backend are unverified.
+// unmodelledLimit changes what Mimir stores, or how its rules run, and
+// otelcov doesn't model it: unless it has Mimir's default, answers that go
+// through the backend are unverified.
 type unmodelledLimit struct {
 	// def is Mimir's default (the same in 3.0 and 3.2), as YAML decodes it;
 	// nil for an empty list or map.
 	def any
 	// what it does, for the unverified reason.
 	what string
+	// otlp says it only changes what Mimir stores from OTLP, not from remote
+	// write (decision 75).
+	otlp bool
 }
 
 var unmodelledLimits = map[string]unmodelledLimit{
-	"accept_ha_samples":                             {false, "deduplicates HA replicas and removes their replica label"},
-	"drop_labels":                                   {nil, "removes labels before storing"},
-	"metric_relabel_configs":                        {nil, "relabels series before storing"},
-	"name_validation_scheme":                        {"legacy", "changes which names are valid and how OTLP names are translated"},
-	"native_histograms_ingestion_enabled":           {true, "when off, native histogram samples aren't stored"},
-	"max_native_histogram_buckets":                  {0.0, "reduces or refuses native histograms with more buckets"},
-	"otel_convert_histograms_to_nhcb":               {false, "stores OTLP histograms as native histograms with custom buckets"},
-	"otel_created_timestamp_zero_ingestion_enabled": {false, "adds zero samples at OTLP start times"},
-	"otel_native_delta_ingestion":                   {false, "stores delta metrics instead of refusing them"},
-	"otel_promote_scope_metadata":                   {false, "adds otel_scope_* labels"},
-	"otel_translation_strategy":                     {"", "changes how OTLP metric and label names are translated"},
-	"enable_delayed_name_removal":                   {false, "changes when PromQL removes metric names, in rules too"},
-	"enabled_promql_experimental_functions":         {"", "lets rules use experimental PromQL functions"},
-	"enabled_promql_extended_range_selectors":       {"", "lets rules use extended range selectors"},
-	"prom2_range_compat":                            {false, "changes which samples range selectors include, in rules too"},
-	"ruler_recording_rules_evaluation_enabled":      {true, "when off, recording rules don't run"},
-	"ruler_alerting_rules_evaluation_enabled":       {true, "when off, alerting rules don't run"},
+	"accept_ha_samples":                             {false, "deduplicates HA replicas and removes their replica label", false},
+	"drop_labels":                                   {nil, "removes labels before storing", false},
+	"metric_relabel_configs":                        {nil, "relabels series before storing", false},
+	"name_validation_scheme":                        {"legacy", "changes which names are valid and how OTLP names are translated", false},
+	"native_histograms_ingestion_enabled":           {true, "when off, native histogram samples aren't stored", false},
+	"max_native_histogram_buckets":                  {0.0, "reduces or refuses native histograms with more buckets", false},
+	"otel_convert_histograms_to_nhcb":               {false, "stores OTLP histograms as native histograms with custom buckets", true},
+	"otel_created_timestamp_zero_ingestion_enabled": {false, "adds zero samples at OTLP start times", true},
+	"otel_native_delta_ingestion":                   {false, "stores delta metrics instead of refusing them", true},
+	"otel_promote_scope_metadata":                   {false, "adds otel_scope_* labels", true},
+	"otel_translation_strategy":                     {"", "changes how OTLP metric and label names are translated", true},
+	"enable_delayed_name_removal":                   {false, "changes when PromQL removes metric names, in rules too", false},
+	"enabled_promql_experimental_functions":         {"", "lets rules use experimental PromQL functions", false},
+	"enabled_promql_extended_range_selectors":       {"", "lets rules use extended range selectors", false},
+	"prom2_range_compat":                            {false, "changes which samples range selectors include, in rules too", false},
+	"ruler_recording_rules_evaluation_enabled":      {true, "when off, recording rules don't run", false},
+	"ruler_alerting_rules_evaluation_enabled":       {true, "when off, alerting rules don't run", false},
 }
 
 // assumedLimits only take effect under load, with late, early or

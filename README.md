@@ -4,7 +4,7 @@ Coverage and lineage for OpenTelemetry monitoring stacks.
 
 otelcov replays recorded telemetry through your collectors, backends, rules, alerts and dashboards to show which workloads are actually watched, explain where coverage breaks, and check pull requests before they merge.
 
-> **Status: early, not production-ready.** Metrics work end to end: recorded OTLP through daemonset agents and a gateway (real collector-contrib processors), Mimir, recording rules, alerts and Alertmanager routing. On a local [kind cluster](dev/kind/) running that stack, otelcov's answers matched what Mimir and Alertmanager actually did: for the baseline, for a gateway pull request predicted before it was deployed, and for the sidecar bug below. It hasn't been pointed at a real staging stack yet, some collector settings aren't modeled yet, and logs, traces and dashboards aren't covered. The design and its decisions live in [AGENTS.md](AGENTS.md).
+> **Status: early, not production-ready.** Metrics work end to end: recorded OTLP through daemonset agents and a gateway (real collector-contrib processors), Mimir over OTLP or remote write, recording rules, alerts and Alertmanager routing. On a local [kind cluster](dev/kind/) running that stack, otelcov's answers matched what Mimir and Alertmanager actually did: for the baseline, for a gateway pull request predicted before it was deployed, and for the sidecar bug below. It hasn't been pointed at a real staging stack yet, some collector settings aren't modeled yet, and logs, traces and dashboards aren't covered. The design and its decisions live in [AGENTS.md](AGENTS.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/report-page-dark.png">
@@ -52,7 +52,7 @@ plugin otelcov-plugin-otelcol-contrib: models otelcol-contrib 0.139.0, reviewed 
 ```console
 $ bin/otelcov scenario testdata/thin-slice/scenarios/02-sidecar-added.yaml
 02-sidecar-added (evaluated at 2026-10-23T10:00:30Z)
-  warning: mimir-otlp: answers assume the tenant stays within Mimir's rate, series, sample-time, query and rule limits, which a replay can't check
+  warning: mimir: answers assume the tenant stays within Mimir's rate, series, sample-time, query and rule limits, which a replay can't check
   covered (modelled)      inference/vllm-chat-6f9d8b7c4d-k2x7p  [vllm-memory-watched]
       path: s1 → p1 → r1 → a1 → inference-pager
       modelled: collector/batch (approximation: passes data through)
@@ -63,7 +63,7 @@ $ bin/otelcov scenario testdata/thin-slice/scenarios/02-sidecar-added.yaml
       fix: Or have the SDK send `container.id`, so k8sattributes can match the container.
 ```
 
-An answer is only as sure as the steps it depends on. Where those are the real components' code (the collector's own processors, Prometheus's rule engine, Alertmanager's routing) or a model that passes tests against the real component, the answer is plain "covered" or "NOT COVERED". Two models of otelcov's own are tested that way: k8sattributes against upstream's test cases, and the Mimir model (Prometheus's OTLP translator set up like Mimir) against real Mimir 3.0 and 3.2, for topologies that give a Mimir version in that range. Where an answer depends on an approximation or an untested model, it says "(modelled)" and lists them: here batch, which otelcov passes data through without batching. Where it depends on a step otelcov can't model at all, it's `unverified`.
+An answer is only as sure as the steps it depends on. Where those are the real components' code (the collector's own processors, Prometheus's rule engine, Alertmanager's routing) or a model that passes tests against the real component, the answer is plain "covered" or "NOT COVERED". Two models of otelcov's own are tested that way: k8sattributes against upstream's test cases, and the Mimir model (Prometheus's OTLP translator set up like Mimir, and Mimir's checks on remote-write series) against real Mimir 3.0 and 3.2, for topologies that give a Mimir version in that range. A gateway that writes to Mimir with remote write runs the collector's real `prometheusremotewrite` exporter, so the series Mimir receives are the ones it would send. Where an answer depends on an approximation or an untested model, it says "(modelled)" and lists them: here batch, which otelcov passes data through without batching. Where it depends on a step otelcov can't model at all, it's `unverified`.
 
 Processors explain themselves too. Here a pull request changes the condition of a gateway `transform` statement, and the rule's `team="inference"` matcher loses both pods:
 

@@ -595,10 +595,12 @@ func (ix *index) neededAttributes(path []lineage.SignalID, routed lineage.Event)
 			}
 		}
 	}
+	// The backend's translation, or the remote-write exporter's, names
+	// the labels resource attributes become.
 	out := map[string]bool{}
 	for _, id := range path {
 		e, ok := ix.find(id, func(e lineage.Event) bool {
-			return strings.HasPrefix(e.Node, mimir.Prefix) && e.Action == lineage.Derived
+			return e.Action == lineage.Derived && (strings.HasPrefix(e.Node, mimir.Prefix) || remoteWrite(e))
 		})
 		if !ok {
 			continue
@@ -619,6 +621,14 @@ func (ix *index) neededAttributes(path []lineage.SignalID, routed lineage.Event)
 	}
 	return out
 }
+
+// remoteWrite reports whether an event is a remote-write exporter's
+// (decision 75).
+func remoteWrite(e lineage.Event) bool { return e.Detail["exporter"] == topology.RemoteWriteExporter }
+
+// conversion is the remote-write exporter's resource_to_telemetry_conversion
+// setting.
+const conversion = "resource_to_telemetry_conversion"
 
 // diagnose traces a drop back to its root cause.
 func (ix *index) diagnose(c check, entry Entry, drop lineage.Event) *Diagnosis {
@@ -641,23 +651,71 @@ func (ix *index) diagnose(c check, entry Entry, drop lineage.Event) *Diagnosis {
 	d.Explanation = fmt.Sprintf("%s only selects series matching %s, and this pod's series has no %s label, so it never reaches %s.",
 		capitalize(where), q(matcher), q(label), q(c.alert))
 
-	// Which resource attribute should have become the label?
+	// Which resource attribute should have become the label? Mimir's
+	// translation says which it promotes; a remote-write exporter without
+	// resource_to_telemetry_conversion, which it would have made the label
+	// (decision 75).
 	var attr string
 	var backend lineage.Event
 	for i := len(entry.Path) - 1; i >= 0 && attr == ""; i-- {
 		for _, e := range ix.events[entry.Path[i]] {
-			if strings.HasPrefix(e.Node, mimir.Prefix) && e.Action == lineage.Skipped && mimir.LabelName(e.Attribute) == label {
+			if e.Action != lineage.Skipped {
+				continue
+			}
+			if strings.HasPrefix(e.Node, mimir.Prefix) && mimir.LabelName(e.Attribute) == label {
 				attr, backend = e.Attribute, e
+				break
+			}
+			if attrs, ok := e.Detail["resource_attributes"].(map[string]any); ok && remoteWrite(e) {
+				for _, a := range topology.Names(attrs) {
+					if attrs[a] == label {
+						attr, backend = a, e
+						break
+					}
+				}
+			}
+			if attr != "" {
 				break
 			}
 		}
 	}
-	if attr == "" {
+	rw, sent := ix.sentBy(entry.Path)
+	converts, _ := rw.Detail[conversion].(bool)
+	switch {
+	case attr != "" && remoteWrite(backend):
+		// The attribute is there; the exporter leaves it on target_info.
+		d.Chain = append(d.Chain, backend.ID)
+		d.RootCause = backend.ID
+		d.Explanation += fmt.Sprintf(" %s would come from resource attribute %s, which this pod's data has, but %s only sends resource attributes on %s (%s is off).",
+			q(label), q(attr), q(backend.Node), q("target_info"), q(conversion))
+		d.Hints = []string{fmt.Sprintf("Turn on %s in %s, or relax %s in %s.", q(conversion), q(backend.Node), q(matcher), where)}
+		return d
+	case attr == "" && sent && !converts:
+		d.Hints = []string{fmt.Sprintf("Nothing gives the series a %s label: %s only sends resource attributes on %s (%s is off). Turn it on and set the resource attribute that becomes %s, or relax %s in %s.",
+			q(label), q(rw.Node), q("target_info"), q(conversion), q(label), q(matcher), where)}
+		return d
+	case attr == "" && sent:
+		// The exporter turns every resource attribute into a label: the
+		// attribute is missing. Which one, from what touched the recorded
+		// signal's attributes.
+		for _, e := range ix.events[entry.Path[0]] {
+			if e.Attribute != "" && mimir.LabelName(e.Attribute) == label &&
+				(e.Action == lineage.Skipped || e.Action == lineage.Removed || e.Action == lineage.Unverified) {
+				attr = e.Attribute
+			}
+		}
+		if attr == "" {
+			d.Hints = []string{fmt.Sprintf("No resource attribute becomes %s: %s turns resource attributes into labels, and none of this pod's does. Set one, or relax %s in %s.",
+				q(label), q(rw.Node), q(matcher), where)}
+			return d
+		}
+	case attr == "":
 		d.Hints = []string{fmt.Sprintf("No resource attribute is promoted to %s. Promote one in Mimir, or relax %s in %s.", q(label), q(matcher), where)}
 		return d
+	default:
+		d.Chain = append(d.Chain, backend.ID)
+		d.RootCause = backend.ID
 	}
-	d.Chain = append(d.Chain, backend.ID)
-	d.RootCause = backend.ID
 	d.Explanation += fmt.Sprintf(" %s comes from resource attribute %s", q(label), q(attr))
 
 	// The last node that touched the attribute on the recorded signal.
@@ -679,38 +737,53 @@ func (ix *index) diagnose(c check, entry Entry, drop lineage.Event) *Diagnosis {
 	return d
 }
 
+// sentBy finds the remote-write exporter's event that made a series on the
+// path, if a remote-write exporter sent it (decision 75).
+func (ix *index) sentBy(path []lineage.SignalID) (lineage.Event, bool) {
+	for _, id := range path {
+		if e, ok := ix.find(id, func(e lineage.Event) bool { return e.Action == lineage.Derived && remoteWrite(e) }); ok {
+			return e, true
+		}
+	}
+	return lineage.Event{}, false
+}
+
 // diagnoseName explains a series that reaches a selector under another name
-// for its metric: Mimir's translation, and the last processor that changed
-// the metric's name or unit.
+// for its metric: the translation that named it, Mimir's or a remote-write
+// exporter's, and the last processor that changed the metric's name or unit.
 func (ix *index) diagnoseName(c check, entry Entry, d *Diagnosis, nm map[string]any, where string) *Diagnosis {
 	str := func(k string) string { s, _ := nm[k].(string); return s }
 	want, got, wantSuffix, gotSuffix := str("want"), str("got"), str("want_suffix"), str("got_suffix")
 	d.Explanation = fmt.Sprintf("%s selects metric %s, but this pod's series is named %s, so it never reaches %s.",
 		capitalize(where), q(want), q(got), q(c.alert))
 
-	// The backend's translation that named the series.
+	// The translation that named the series.
 	var backend lineage.Event
 	at := -1
 	for i := len(entry.Path) - 1; i >= 0 && at < 0; i-- {
 		for _, e := range ix.events[entry.Path[i]] {
 			m, _ := e.Detail["metric"].(map[string]any)
-			if strings.HasPrefix(e.Node, mimir.Prefix) && e.Action == lineage.Derived && m["to"] == got {
+			if (strings.HasPrefix(e.Node, mimir.Prefix) || remoteWrite(e)) && e.Action == lineage.Derived && m["to"] == got {
 				backend, at = e, i
 				break
 			}
 		}
 	}
-	setting := q("otel_metric_suffixes_enabled")
+	// Who adds suffixes, and the setting that turns them on.
+	who, setting, when := "Mimir", q("otel_metric_suffixes_enabled"), " for the tenant"
+	if rw, ok := ix.sentBy(entry.Path); ok {
+		who, setting, when = q(rw.Node), q("add_metric_suffixes"), " (the default)"
+	}
 	switch {
 	case gotSuffix == "" && wantSuffix != "":
 		d.Hints = []string{
-			fmt.Sprintf("Mimir adds unit and type suffixes such as %s only when %s is on for the tenant, and only from the metric's unit: check both.", q("_"+wantSuffix), setting),
+			fmt.Sprintf("%s adds unit and type suffixes such as %s only when %s is on%s, and only from the metric's unit: check both.", who, q("_"+wantSuffix), setting, when),
 			fmt.Sprintf("Or select %s in %s.", q(got), where),
 		}
 	case wantSuffix == "" && gotSuffix != "":
-		d.Hints = []string{fmt.Sprintf("Select %s in %s: Mimir adds unit and type suffixes when %s is on.", q(got), where, setting)}
+		d.Hints = []string{fmt.Sprintf("Select %s in %s: %s adds unit and type suffixes when %s is on.", q(got), where, who, setting)}
 	default:
-		d.Hints = []string{fmt.Sprintf("Select %s in %s, or check the metric's unit and how Mimir translates names (%s).", q(got), where, setting)}
+		d.Hints = []string{fmt.Sprintf("Select %s in %s, or check the metric's unit and how %s translates names (%s).", q(got), where, who, setting)}
 	}
 	if at < 0 {
 		return d
@@ -719,10 +792,14 @@ func (ix *index) diagnoseName(c check, entry Entry, d *Diagnosis, nm map[string]
 	from, _ := m["from"].(string)
 	d.Chain = append(d.Chain, backend.ID)
 	d.RootCause = backend.ID
+	translator := "Mimir"
+	if remoteWrite(backend) {
+		translator = "The remote-write exporter " + q(backend.Node)
+	}
 	if from == got {
-		d.Explanation += fmt.Sprintf(" Mimir keeps the OpenTelemetry name %s.", q(from))
+		d.Explanation += fmt.Sprintf(" %s keeps the OpenTelemetry name %s.", translator, q(from))
 	} else {
-		d.Explanation += fmt.Sprintf(" Mimir translates OpenTelemetry metric %s to %s.", q(from), q(got))
+		d.Explanation += fmt.Sprintf(" %s translates OpenTelemetry metric %s to %s.", translator, q(from), q(got))
 	}
 
 	// The last processor before the backend that changed the metric's name

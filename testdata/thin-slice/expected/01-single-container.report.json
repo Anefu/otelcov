@@ -64,7 +64,7 @@
       }
     },
     "p1": {
-      "node": "backend/mimir-otlp",
+      "node": "backend/mimir",
       "kind": "series",
       "from": [
         "s1"
@@ -80,7 +80,7 @@
       "value": 9126805504
     },
     "p2": {
-      "node": "backend/mimir-otlp",
+      "node": "backend/mimir",
       "kind": "series",
       "from": [
         "s2"
@@ -96,7 +96,7 @@
       "value": 7415529472
     },
     "p3": {
-      "node": "backend/mimir-otlp",
+      "node": "backend/mimir",
       "kind": "series",
       "from": [
         "s1"
@@ -116,7 +116,7 @@
       "value": 1
     },
     "p4": {
-      "node": "backend/mimir-otlp",
+      "node": "backend/mimir",
       "kind": "series",
       "from": [
         "s2"
@@ -315,7 +315,7 @@
     },
     {
       "id": "e15",
-      "node": "backend/mimir-otlp",
+      "node": "backend/mimir",
       "signal": "p1",
       "action": "derived",
       "from": [
@@ -343,7 +343,7 @@
     },
     {
       "id": "e16",
-      "node": "backend/mimir-otlp",
+      "node": "backend/mimir",
       "signal": "p2",
       "action": "derived",
       "from": [
@@ -371,7 +371,7 @@
     },
     {
       "id": "e17",
-      "node": "backend/mimir-otlp",
+      "node": "backend/mimir",
       "signal": "p3",
       "action": "derived",
       "reason": "target_info carries the resource attributes that aren't promoted to labels",
@@ -381,7 +381,7 @@
     },
     {
       "id": "e18",
-      "node": "backend/mimir-otlp",
+      "node": "backend/mimir",
       "signal": "p4",
       "action": "derived",
       "reason": "target_info carries the resource attributes that aren't promoted to labels",
@@ -491,7 +491,7 @@
   "problems": [
     {
       "severity": "warning",
-      "where": "mimir-otlp",
+      "where": "mimir",
       "message": "answers assume the tenant stays within Mimir's rate, series, sample-time, query and rule limits, which a replay can't check"
     }
   ],

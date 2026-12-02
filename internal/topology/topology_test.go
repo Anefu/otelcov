@@ -51,7 +51,7 @@ collectors:
   agent: {config: agent.yaml, distribution: otelcol-contrib, version: 0.139.0, tap: metrics/tap}
   gateway: {config: gateway.yaml, distribution: otelcol-contrib, version: 0.139.0}
 backends:
-  mimir: {type: mimir-otlp, config: mimir.yaml}
+  mimir: {type: mimir, config: mimir.yaml}
 consumers:
   rules: {type: prometheus-rules, paths: [rules.yaml], reads: mimir}
 external: [gateway/exporters/debug]
@@ -122,7 +122,26 @@ func TestValidate(t *testing.T) {
 			{"gateway.yaml", "otlphttp/mimir: {endpoint: \"http://mimir:8080/otlp\"}", "otlp/mimir: {endpoint: \"mimir:9095\"}"},
 			{"gateway.yaml", "exporters: [otlphttp/mimir, debug]", "exporters: [otlp/mimir, debug]"},
 			{"topology.yaml", "gateway/exporters/otlphttp/mimir", "gateway/exporters/otlp/mimir"}},
-			Unverified, []string{"Mimir's OTLP endpoint takes OTLP over HTTP"}, 1},
+			Unverified, []string{"Mimir takes OTLP over HTTP (otlphttp exporters) and remote write (prometheusremotewrite exporters), but otlp/mimir is a otlp exporter"}, 1},
+		{"remote write to mimir", [][3]string{
+			{"gateway.yaml", "otlphttp/mimir: {endpoint: \"http://mimir:8080/otlp\"}", "prometheusremotewrite/mimir: {endpoint: \"http://mimir:8080/api/v1/push\"}"},
+			{"gateway.yaml", "exporters: [otlphttp/mimir, debug]", "exporters: [prometheusremotewrite/mimir, debug]"},
+			{"topology.yaml", "gateway/exporters/otlphttp/mimir", "gateway/exporters/prometheusremotewrite/mimir"}},
+			Unverified, nil, -1},
+		{"remote write to the OTLP endpoint", [][3]string{
+			{"gateway.yaml", "otlphttp/mimir: {endpoint: \"http://mimir:8080/otlp\"}", "prometheusremotewrite/mimir: {endpoint: \"http://mimir:8080/otlp/v1/metrics\"}"},
+			{"gateway.yaml", "exporters: [otlphttp/mimir, debug]", "exporters: [prometheusremotewrite/mimir, debug]"},
+			{"topology.yaml", "gateway/exporters/otlphttp/mimir", "gateway/exporters/prometheusremotewrite/mimir"}},
+			Unverified, []string{"which looks like Mimir's OTLP endpoint"}, 1},
+		{"OTLP to the remote-write endpoint", [][3]string{
+			{"gateway.yaml", "otlphttp/mimir: {endpoint: \"http://mimir:8080/otlp\"}", "otlphttp/mimir: {endpoint: \"http://mimir:8080/api/v1/push\"}"}},
+			Unverified, []string{"which looks like Mimir's remote-write endpoint"}, 1},
+		{"another tenant", [][3]string{
+			{"gateway.yaml", "otlphttp/mimir: {endpoint: \"http://mimir:8080/otlp\"}", "otlphttp/mimir: {endpoint: \"http://mimir:8080/otlp\", headers: {X-Scope-OrgID: dev}}"},
+			{"topology.yaml", "{type: mimir, config: mimir.yaml}", "{type: mimir, config: mimir.yaml, tenant: prod}"}},
+			Unverified, []string{`otlphttp/mimir sends as tenant "dev" (X-Scope-OrgID), but the topology says mimir's tenant is "prod"`}, 1},
+		{"old backend type", [][3]string{{"topology.yaml", "{type: mimir, config: mimir.yaml}", "{type: mimir-otlp, config: mimir.yaml}"}},
+			Fatal, []string{`backend type "mimir-otlp" is now "mimir"`}, -1},
 		{"exporter not joined or external", [][3]string{{"topology.yaml", "external: [gateway/exporters/debug]", "external: []"}},
 			Fatal, []string{"gateway/exporters/debug: exporter isn't joined"}, -1},
 		{"join from unused exporter", [][3]string{{"topology.yaml", "agent/exporters/otlp/gateway", "agent/exporters/file/tap"}},

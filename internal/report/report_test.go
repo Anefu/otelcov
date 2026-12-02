@@ -35,7 +35,7 @@ func chain(t *testing.T, routeEvents ...lineage.Event) *lineage.Log {
 	log := lineage.NewLog()
 	for _, s := range []lineage.Signal{
 		{ID: "s1", Node: "source/otlp-replay", Kind: "otlp_metric", Name: "m"},
-		{ID: "p1", Node: "backend/mimir-otlp", Kind: "series", From: []lineage.SignalID{"s1"}, Labels: map[string]string{"__name__": "m"}},
+		{ID: "p1", Node: "backend/mimir", Kind: "series", From: []lineage.SignalID{"s1"}, Labels: map[string]string{"__name__": "m"}},
 		{ID: "a1", Node: "alert/A", Kind: "alert", From: []lineage.SignalID{"p1"}},
 	} {
 		if err := log.AddSignal(s); err != nil {
@@ -177,7 +177,7 @@ func TestRenamedMetricDiagnosis(t *testing.T) {
 	log := lineage.NewLog()
 	for _, s := range []lineage.Signal{
 		{ID: "s1", Node: "source/otlp-replay", Kind: "otlp_metric", Name: "m"},
-		{ID: "p1", Node: "backend/mimir-otlp", Kind: "series", From: []lineage.SignalID{"s1"}, Labels: map[string]string{"__name__": "m"}},
+		{ID: "p1", Node: "backend/mimir", Kind: "series", From: []lineage.SignalID{"s1"}, Labels: map[string]string{"__name__": "m"}},
 	} {
 		if err := log.AddSignal(s); err != nil {
 			t.Fatal(err)
@@ -187,7 +187,7 @@ func TestRenamedMetricDiagnosis(t *testing.T) {
 		lineage.Event{Node: "source/sdk-env", Signal: "s1", Action: lineage.Attributed, Detail: map[string]any{"pod": "ns/p", "container": "app"}},
 		lineage.Event{Node: "gateway/transform/units", Signal: "s1", Attribute: "metric.unit", Action: lineage.Set, Value: "",
 			Reason: "set by metric statement `set(metric.unit, \"\")`", Detail: map[string]any{"level": "metric", "was": "By"}},
-		lineage.Event{Node: "backend/mimir-otlp", Signal: "p1", Action: lineage.Derived, From: []lineage.SignalID{"s1"},
+		lineage.Event{Node: "backend/mimir", Signal: "p1", Action: lineage.Derived, From: []lineage.SignalID{"s1"},
 			Detail: map[string]any{"metric": map[string]any{"from": "m", "to": "m"}}},
 		lineage.Event{Node: "alert/A", Signal: "p1", Attribute: "__name__", Action: lineage.Dropped,
 			Detail: map[string]any{
@@ -213,6 +213,43 @@ func TestRenamedMetricDiagnosis(t *testing.T) {
 		}
 	}
 	if len(d.Hints) != 2 || d.Hints[0] != "Keep the metric's unit `By` in `gateway/transform/units`." || d.Hints[1] != "Or select `m` in alert `A`." {
+		t.Errorf("hints = %q", d.Hints)
+	}
+}
+
+// Through a remote-write exporter, the exporter named the series, and its
+// add_metric_suffixes is the setting to check (decision 75).
+func TestRenamedMetricRemoteWrite(t *testing.T) {
+	log := lineage.NewLog()
+	for _, s := range []lineage.Signal{
+		{ID: "s1", Node: "source/otlp-replay", Kind: "otlp_metric", Name: "m"},
+		{ID: "c1", Node: "gateway/prometheusremotewrite", Kind: "series", From: []lineage.SignalID{"s1"}, Labels: map[string]string{"__name__": "m"}},
+		{ID: "p1", Node: "backend/mimir", Kind: "series", From: []lineage.SignalID{"c1"}, Labels: map[string]string{"__name__": "m"}},
+	} {
+		if err := log.AddSignal(s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids := log.Record(
+		lineage.Event{Node: "source/sdk-env", Signal: "s1", Action: lineage.Attributed, Detail: map[string]any{"pod": "ns/p", "container": "app"}},
+		lineage.Event{Node: "gateway/prometheusremotewrite", Signal: "c1", Action: lineage.Derived, From: []lineage.SignalID{"s1"},
+			Detail: map[string]any{"exporter": "prometheusremotewrite", "metric": map[string]any{"from": "m", "to": "m"}, "resource_to_telemetry_conversion": true}},
+		lineage.Event{Node: "backend/mimir", Signal: "p1", Action: lineage.Derived, From: []lineage.SignalID{"c1"}, Detail: map[string]any{"remote_write": true}},
+		lineage.Event{Node: "alert/A", Signal: "p1", Attribute: "__name__", Action: lineage.Dropped,
+			Detail: map[string]any{
+				"requires":    map[string]any{"label": "__name__", "matcher": `__name__="m_bytes"`, "clause": "selector"},
+				"metric_name": map[string]any{"want": "m_bytes", "got": "m", "want_suffix": "bytes", "got_suffix": ""},
+			}},
+	)
+	r := Build("x", "", log, []requirements.Requirement{req()}, pods("p"))
+	d := r.Diagnosis[0]
+	if strings.Join(d.Chain, ",") != ids[3]+","+ids[1] || d.RootCause != ids[1] {
+		t.Errorf("chain %v, root %s", d.Chain, d.RootCause)
+	}
+	if want := "The remote-write exporter `gateway/prometheusremotewrite` keeps the OpenTelemetry name `m`."; !strings.Contains(d.Explanation, want) {
+		t.Errorf("explanation lacks %q: %s", want, d.Explanation)
+	}
+	if len(d.Hints) != 2 || !strings.HasPrefix(d.Hints[0], "`gateway/prometheusremotewrite` adds unit and type suffixes such as `_bytes` only when `add_metric_suffixes` is on (the default)") {
 		t.Errorf("hints = %q", d.Hints)
 	}
 }
@@ -275,7 +312,7 @@ func TestCoveredFidelity(t *testing.T) {
 			between(log)
 		}
 		mustAdd(t, log,
-			lineage.Signal{ID: "p1", Node: "backend/mimir-otlp", Kind: "series", From: []lineage.SignalID{parent}, Labels: map[string]string{"__name__": "m"}},
+			lineage.Signal{ID: "p1", Node: "backend/mimir", Kind: "series", From: []lineage.SignalID{parent}, Labels: map[string]string{"__name__": "m"}},
 			lineage.Signal{ID: "a1", Node: "alert/A", Kind: "alert", From: []lineage.SignalID{"p1"}})
 		log.Record(
 			lineage.Event{Node: "alert/A", Signal: "a1", Action: lineage.Derived, From: []lineage.SignalID{"p1"}, Detail: map[string]any{"expr": "m"}},
@@ -319,10 +356,10 @@ func TestCoveredFidelity(t *testing.T) {
 	})
 	t.Run("the stage that made the series", func(t *testing.T) {
 		e := reach(func(log *lineage.Log) {
-			log.SetStage("backend/mimir-otlp", untested)
-			log.Cross("backend/mimir-otlp", []lineage.SignalID{"s1"})
+			log.SetStage("backend/mimir", untested)
+			log.Cross("backend/mimir", []lineage.SignalID{"s1"})
 		}, false).Summary[0]
-		if e.Status != CoveredModelled || strings.Join(e.ModelledBy, ",") != "backend/mimir-otlp" {
+		if e.Status != CoveredModelled || strings.Join(e.ModelledBy, ",") != "backend/mimir" {
 			t.Errorf("%+v", e)
 		}
 	})
@@ -355,8 +392,8 @@ func TestNotCoveredFidelity(t *testing.T) {
 		if setup != nil {
 			setup(log)
 		}
-		mustAdd(t, log, lineage.Signal{ID: "p1", Node: "backend/mimir-otlp", Kind: "series", From: []lineage.SignalID{"s1"}, Labels: map[string]string{"__name__": "m"}})
-		log.Record(lineage.Event{Node: "backend/mimir-otlp", Signal: "p1", Attribute: "team", Action: lineage.Skipped, Reason: "absent on the input resource"})
+		mustAdd(t, log, lineage.Signal{ID: "p1", Node: "backend/mimir", Kind: "series", From: []lineage.SignalID{"s1"}, Labels: map[string]string{"__name__": "m"}})
+		log.Record(lineage.Event{Node: "backend/mimir", Signal: "p1", Attribute: "team", Action: lineage.Skipped, Reason: "absent on the input resource"})
 		log.Record(lineage.Event{Node: "rule/R", Signal: "p1", Attribute: "team", Action: lineage.Dropped, Reason: "no team label",
 			Detail: map[string]any{"requires": map[string]any{"label": "team", "matcher": `team="x"`, "clause": "selector"}}})
 		return Build("x", "", log, []requirements.Requirement{req()}, pods("p"))
@@ -371,11 +408,11 @@ func TestNotCoveredFidelity(t *testing.T) {
 		}
 	})
 	t.Run("on a series the Mimir model made", func(t *testing.T) {
-		r := drop(func(log *lineage.Log) { log.SetStage("backend/mimir-otlp", untested) })
-		if e := r.Summary[0]; e.Status != NotCoveredModelled || strings.Join(e.ModelledBy, ",") != "backend/mimir-otlp" {
+		r := drop(func(log *lineage.Log) { log.SetStage("backend/mimir", untested) })
+		if e := r.Summary[0]; e.Status != NotCoveredModelled || strings.Join(e.ModelledBy, ",") != "backend/mimir" {
 			t.Errorf("%+v", e)
 		}
-		if _, ok := r.Stages["backend/mimir-otlp"]; !ok {
+		if _, ok := r.Stages["backend/mimir"]; !ok {
 			t.Errorf("stages = %+v", r.Stages)
 		}
 	})

@@ -36,9 +36,12 @@ func (p *Plugin) Stage(ctx context.Context, kind, componentID, nodeName string, 
 	if u, ok := n.node.(graph.Unsupported); ok {
 		return u, lineage.Stage{Fidelity: lineage.Unmodelled}, nil
 	}
-	comp := p.c.info.Processors[collector.Type(componentID)]
-	if kind != "processor" {
-		comp = Component{}
+	var comp Component
+	switch kind {
+	case "processor":
+		comp = p.c.info.Processors[collector.Type(componentID)]
+	case "exporter":
+		comp = p.c.info.Exporters[collector.Type(componentID)]
 	}
 	st := lineage.Stage{Fidelity: fidelity(n.fidelity), Note: comp.Note}
 	if st.Fidelity == "" {

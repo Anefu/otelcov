@@ -1,0 +1,40 @@
+# The remote-write gateway (gateway-remote-write.yaml) as a PR changes it:
+# resource_to_telemetry_conversion is off, so resource attributes only reach
+# target_info.
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 25
+  filter/drop-debug:
+    metrics:
+      metric:
+        - name == "debug.heartbeat"
+  transform/team:
+    metric_statements:
+      - context: resource
+        statements:
+          - set(attributes["team"], "inference") where attributes["k8s.namespace.name"] == "inference"
+  deltatocumulative: {}
+  batch: {}
+
+exporters:
+  prometheusremotewrite/mimir:
+    endpoint: http://mimir-distributor.observability.svc.cluster.local:8080/api/v1/push
+    external_labels:
+      env: staging
+  debug:
+    verbosity: basic
+
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, filter/drop-debug, transform/team, deltatocumulative, batch]
+      exporters: [prometheusremotewrite/mimir, debug]

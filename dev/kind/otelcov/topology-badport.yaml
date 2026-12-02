@@ -19,7 +19,7 @@ collectors:
     version: 0.139.0
 backends:
   mimir:
-    type: mimir-otlp
+    type: mimir
     version: 3.2.3
     config: ../config/mimir.yaml
 consumers:

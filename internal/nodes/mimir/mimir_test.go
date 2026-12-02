@@ -7,7 +7,9 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/prometheus/prometheus/model/labels"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 
 	"github.com/Anefu/otelcov/internal/lineage"
@@ -148,28 +150,40 @@ limits:
 	want := []string{
 		"Mimir limit accept_ha_samples is true, which otelcov doesn't model: it deduplicates HA replicas and removes their replica label",
 		"Mimir limit limit_from_the_future isn't one otelcov knows (it classified Mimir 3.0–3.2's)",
-		`Mimir limit otel_translation_strategy is "NoTranslation", which otelcov doesn't model: it changes how OTLP metric and label names are translated`,
 	}
 	if strings.Join(l.Unverified, "\n") != strings.Join(want, "\n") {
 		t.Errorf("unverified:\n%s", strings.Join(l.Unverified, "\n"))
+	}
+	// Only what Mimir stores from OTLP depends on the OTLP limits (decision 75).
+	wantOTLP := `Mimir limit otel_translation_strategy is "NoTranslation", which otelcov doesn't model: it changes how OTLP metric and label names are translated`
+	if strings.Join(l.UnverifiedOTLP, "\n") != wantOTLP {
+		t.Errorf("unverified for OTLP:\n%s", strings.Join(l.UnverifiedOTLP, "\n"))
 	}
 	if !strings.Contains(l.Assumption(), "answers assume the tenant stays within") || !strings.Contains(l.Assumption(), "set here: ingestion_rate=50000") {
 		t.Errorf("assumption: %s", l.Assumption())
 	}
 
-	// Every answer through the backend is unverified, with the reasons.
-	out, err := New("mimir", l).ProcessMetrics(context.Background(), []unit.Metric{item("s1", pmetric.AggregationTemporalityCumulative, "m")})
+	// Every answer through the backend is unverified, with the reasons; the
+	// OTLP limit only for what arrives over OTLP.
+	rw := unit.Metric{ID: "s2", Data: unit.NewSeries(labels.FromStrings("__name__", "up", "job", "api"), unit.Sample{T: time.UnixMilli(1000), V: 1})}
+	out, err := New("mimir", l).RemoteWrite(map[lineage.SignalID]bool{"s2": true}).
+		ProcessMetrics(context.Background(), []unit.Metric{item("s1", pmetric.AggregationTemporalityCumulative, "m"), rw})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var reason string
+	reason := map[lineage.SignalID]string{}
 	for _, e := range out.Events {
-		if e.Signal == "s1" && e.Action == lineage.Unverified && e.Attribute == "" {
-			reason = e.Reason
+		if e.Action == lineage.Unverified && e.Attribute == "" {
+			reason[e.Signal] = e.Reason
 		}
 	}
-	if !strings.Contains(reason, "accept_ha_samples") || !strings.Contains(reason, "limit_from_the_future") {
-		t.Errorf("unverified reason: %q", reason)
+	for _, id := range []lineage.SignalID{"s1", "s2"} {
+		if !strings.Contains(reason[id], "accept_ha_samples") || !strings.Contains(reason[id], "limit_from_the_future") {
+			t.Errorf("%s unverified reason: %q", id, reason[id])
+		}
+	}
+	if !strings.Contains(reason["s1"], "otel_translation_strategy") || strings.Contains(reason["s2"], "otel_translation_strategy") {
+		t.Errorf("OTLP-only reasons: %q", reason)
 	}
 }
 
@@ -363,5 +377,69 @@ func TestWorkflowTestsTheRange(t *testing.T) {
 	}
 	if len(versions) != 2 || !strings.HasPrefix(versions[0], TestedMin+".") || !strings.HasPrefix(versions[1], TestedMax+".") {
 		t.Errorf("the workflow runs Mimir %v; the model claims %s–%s", versions, TestedMin, TestedMax)
+	}
+}
+
+// Remote-write series are stored as sent, merged by label set, unless Mimir
+// refuses them (decision 75).
+func TestRemoteWrite(t *testing.T) {
+	series := func(id string, ls labels.Labels, t int64) unit.Metric {
+		return unit.Metric{ID: lineage.SignalID(id), Data: unit.NewSeries(ls, unit.Sample{T: time.UnixMilli(t), V: float64(t)})}
+	}
+	up := labels.FromStrings("__name__", "up", "job", "api", "k8s_pod_name", "api-1")
+	in := []unit.Metric{
+		series("s1", up, 1000),
+		series("s2", up, 2000),
+		series("s3", labels.FromStrings("__name__", "http.requests", "job", "api"), 1000),
+		series("s4", labels.FromStrings("__name__", "up", "k8s.pod", "api-1"), 1000),
+		series("s5", labels.FromStrings("job", "api"), 1000),
+		series("s6", labels.FromStrings("__name__", "up", "v", "\xff"), 1000),
+		item("s7", pmetric.AggregationTemporalityCumulative, "m"),
+	}
+	rw := map[lineage.SignalID]bool{}
+	for _, it := range in[:6] {
+		rw[it.ID] = true
+	}
+	out, err := New("mimir", Limits{}).RemoteWrite(rw).ProcessMetrics(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, it := range out.Items {
+		got = append(got, unit.SeriesLabels(it.Data).String()+" "+strconv.Itoa(len(unit.SeriesSamples(it.Data)))+" from "+string(it.From[0]))
+	}
+	want := []string{
+		`{__name__="up", job="api", k8s_pod_name="api-1"} 2 from s1`,
+		`{__name__="m", job="shop/api"} 1 from s7`,
+		`{__name__="target_info", job="shop/api", k8s_pod_name="api-1"} 1 from s7`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("stored:\n%s", strings.Join(got, "\n"))
+	}
+	if from := out.Items[0].From; len(from) != 2 {
+		t.Errorf("merged series from %v", from)
+	}
+	refused := map[lineage.SignalID]string{}
+	stored := 0
+	for _, e := range out.Events {
+		switch {
+		case e.Action == lineage.Dropped:
+			refused[e.Signal] = e.Reason
+		case e.Action == lineage.Derived && e.Detail["remote_write"] == true:
+			stored++
+		}
+	}
+	for id, want := range map[lineage.SignalID]string{
+		"s3": `series "http.requests": its name isn't valid`,
+		"s4": `label name "k8s.pod" isn't valid`,
+		"s5": "without a metric name",
+		"s6": "isn't valid UTF-8",
+	} {
+		if !strings.Contains(refused[id], want) {
+			t.Errorf("%s: refused %q, want %q", id, refused[id], want)
+		}
+	}
+	if len(refused) != 4 || stored != 1 {
+		t.Errorf("refused %v, stored %d", refused, stored)
 	}
 }

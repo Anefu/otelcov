@@ -1,0 +1,38 @@
+# As topology.yaml, but the gateway writes to Mimir with remote write
+# (decision 75): its prometheusremotewrite exporter runs as a stage, and
+# Mimir stores the series it sends.
+version: 1
+collectors:
+  agent:
+    config: collector/agent.yaml
+    distribution: otelcol-contrib
+    version: 0.134.1
+    sha256: 27abbac8569f972634861cbb73bde6e3be5f8fdad32bd2f89079fa643aeaaed7
+    tap: metrics/tap
+  gateway:
+    config: collector/gateway-remote-write.yaml
+    distribution: otelcol-contrib
+    version: 0.139.0
+    sha256: 5b135eb871f7f9bf72fdcb2ff18a2f68823c81ebd2dd63c47761e467e8382c6b
+backends:
+  mimir:
+    type: mimir
+    version: 3.2.3
+    config: backend/mimir.yaml
+    sha256: 38a3060c209c98e72d0e0a290bab9ad0f1a05d53b6aae06e41fbec23987fc592
+consumers:
+  rules:
+    type: prometheus-rules
+    paths: [rules/inference.rules.yaml]
+    reads: mimir
+  alertmanager:
+    type: alertmanager
+    config: alertmanager/alertmanager.yaml
+    reads: rules
+external:
+  - gateway/exporters/debug
+joins:
+  - from: agent/exporters/otlp/gateway
+    to: gateway/receivers/otlp
+  - from: gateway/exporters/prometheusremotewrite/mimir
+    to: mimir

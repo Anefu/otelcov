@@ -1,0 +1,37 @@
+# As topology-remote-write.yaml, with a PR that turns off the exporter's
+# resource_to_telemetry_conversion.
+version: 1
+collectors:
+  agent:
+    config: collector/agent.yaml
+    distribution: otelcol-contrib
+    version: 0.134.1
+    sha256: 27abbac8569f972634861cbb73bde6e3be5f8fdad32bd2f89079fa643aeaaed7
+    tap: metrics/tap
+  gateway:
+    config: collector/gateway-remote-write-pr.yaml
+    distribution: otelcol-contrib
+    version: 0.139.0
+    sha256: 992f17a4d486fbb5053bff80979075ea6e40f299f70f962ee2fd42b261129460
+backends:
+  mimir:
+    type: mimir
+    version: 3.2.3
+    config: backend/mimir.yaml
+    sha256: 38a3060c209c98e72d0e0a290bab9ad0f1a05d53b6aae06e41fbec23987fc592
+consumers:
+  rules:
+    type: prometheus-rules
+    paths: [rules/inference.rules.yaml]
+    reads: mimir
+  alertmanager:
+    type: alertmanager
+    config: alertmanager/alertmanager.yaml
+    reads: rules
+external:
+  - gateway/exporters/debug
+joins:
+  - from: agent/exporters/otlp/gateway
+    to: gateway/receivers/otlp
+  - from: gateway/exporters/prometheusremotewrite/mimir
+    to: mimir

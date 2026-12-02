@@ -23,7 +23,7 @@ The rule selects `team="inference"`, and `team` comes from the gateway's `transf
 
 ## Scenarios
 
-01–06 and 09 replay the same recording (`staging`, one file for both agents, without nodes) with different config; 07 replays it split per agent, and 08 a recording where both apps reached one agent.
+01–06 and 09–12 replay the same recording (`staging`, one file for both agents, without nodes) with different config; 07 replays it split per agent, and 08 a recording where both apps reached one agent.
 
 | Scenario | Config under test | Expected for both pods |
 |---|---|---|
@@ -36,6 +36,9 @@ The rule selects `team="inference"`, and `team` comes from the gateway's `transf
 | `07-node-filter` | each agent only watches pods on its own node (`filter.node_from_env_var: K8S_NODE_NAME`, `{fieldRef: spec.nodeName}` in the topology); one recording per agent | covered: each app's data reached its own node's agent |
 | `08-node-filter-via-service` | the same agents; recorded while both apps sent to the agents' Service, so both reached the agent on `kind-worker2` | vllm-chat not covered: the agent on `kind-worker2` never sees it (it runs on `kind-worker`), so no pod attributes; root cause `agent/k8sattributes`, hint to send to its own node's agent. vllm-embed covered |
 | `09-node-filter-unknown-node` | the same agents, replayed from `staging`, which doesn't say which agent received each line | unverified: whether the agent sees each pod depends on its node, which isn't known |
+| `10-remote-write` | the gateway writes to Mimir with `prometheusremotewrite/mimir` (decision 75), `resource_to_telemetry_conversion` on and an external label `env: staging`; the gateway runs as collector 0.139.0 | covered (modelled): the real exporter turns every resource attribute into a label, so the rule matches as over OTLP; Mimir stores the series as sent |
+| `11-remote-write-pr` | a PR turns off `resource_to_telemetry_conversion` | not covered: the series carry only `job`, `env` and the metric's own labels; the root cause is the exporter, which only sends resource attributes on `target_info`, with a hint to turn the conversion on. Both pods' series are one series, since nothing tells them apart |
+| `12-remote-write-init-container-pr` | 04's PR, with 10's gateway | as 04: vllm-chat not covered, root cause `agent/k8sattributes`; vllm-embed covered |
 
 Since decision 71, "covered" here is "modelled" (`covered_modelled`): paths cross `batch` and `memory_limiter`, approximations. Breaks are plain "not covered": they're at rules, on series the Mimir model made, and the topologies run Mimir 3.2.3, for which the model is tested against real Mimir (decision 72).
 
@@ -58,6 +61,8 @@ Since decision 71, "covered" here is "modelled" (`covered_modelled`): paths cros
 | `collector/agent-namespace-team.yaml`, `topology-namespace-team.yaml` | The agent with a namespace label rule, and the topology pairing it with `gateway-pr.yaml` (scenario 06) |
 | `backend/mimir.yaml` | Mimir limits: promoted resource attributes (including `team`), suffixes on |
 | `backend/mimir-suffixes-off.yaml`, `topology-suffixes-off.yaml` | The same with suffixes off, for scenario 05 |
+| `collector/gateway-remote-write.yaml`, `topology-remote-write.yaml` | The gateway writing by remote write, with resource attributes as labels (scenarios 10 and 12) |
+| `collector/gateway-remote-write-pr.yaml`, `topology-remote-write-pr.yaml` | The same without `resource_to_telemetry_conversion` (scenario 11) |
 | `rules/`, `alertmanager/` | The rule file and routing tree |
 | `requirements/vllm.yaml` | What "covered" means here |
 | `scenarios/*.yaml`, `expected/*.report.json` | Runs and their golden reports |
@@ -67,6 +72,7 @@ Since decision 71, "covered" here is "modelled" (`covered_modelled`): paths cros
 - **Topology runner**: data enters at the agent's tapped receivers and follows joins to the gateway and Mimir. A pipeline that exports to two places makes copies with new IDs (`c1`, `c2`, ...; node `topology`, action `derived`); `debug` is listed as `external`, so its copies end with `exported`.
 - **Real processors with lineage**: `filter` names the condition that dropped an item; `transform` names the statement that set an attribute, or, when its condition is false, the statement that didn't run and what it would have set (`skipped`, detail `would_set`).
 - **resourcedetection from the snapshot**: values per Kubernetes node, `override: false` respected.
+- **Remote write** (10–12): the real `prometheusremotewrite` exporter as a stage, series items `c1, c2, ...` with the exporter's `derived` events, and Mimir storing them as sent.
 - **Validation**: the port check in 03. Hashes in the topology files match the configs; change a config without updating its hash and the report gets a warning.
 
 ## Regenerating hashes

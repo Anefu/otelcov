@@ -5,7 +5,8 @@
 // processors: the real collector-contrib code where otelcov runs it,
 // otelcov's own model of k8sattributes (held to upstream's tests),
 // resourcedetection's recorded results, and batch and memory_limiter as
-// pass-throughs.
+// pass-throughs. It also runs the real prometheusremotewrite exporter, whose
+// output is the series a backend receives (decision 75).
 package otelcolcontrib
 
 import (
@@ -26,6 +27,7 @@ import (
 	"github.com/Anefu/otelcov/internal/lineage"
 	"github.com/Anefu/otelcov/internal/nodes/k8sattributes"
 	"github.com/Anefu/otelcov/internal/nodes/realproc"
+	"github.com/Anefu/otelcov/internal/nodes/remotewrite"
 	"github.com/Anefu/otelcov/internal/nodes/resourcedetection"
 	"github.com/Anefu/otelcov/internal/pluginwire"
 	"github.com/Anefu/otelcov/internal/version"
@@ -85,6 +87,9 @@ func (s *Server) Describe(context.Context, *pluginv1.DescribeRequest) (*pluginv1
 		// Data passes through; batching and load shedding aren't modeled.
 		&pluginv1.Component{Kind: "processor", Type: "batch", Fidelity: pluginv1.Fidelity_FIDELITY_APPROXIMATION, Note: "passes data through"},
 		&pluginv1.Component{Kind: "processor", Type: "memory_limiter", Fidelity: pluginv1.Fidelity_FIDELITY_APPROXIMATION, Note: "passes data through"},
+		// The real exporter, sending to an endpoint in the plugin (decision
+		// 75).
+		&pluginv1.Component{Kind: "exporter", Type: remotewrite.Type, Fidelity: pluginv1.Fidelity_FIDELITY_REAL, Note: "the real exporter: what it sends is what the backend receives"},
 	)
 	return resp, nil
 }
@@ -132,9 +137,6 @@ func (s *Server) Init(_ context.Context, req *pluginv1.InitRequest) (*pluginv1.I
 func (s *Server) Configure(ctx context.Context, req *pluginv1.ConfigureRequest) (*pluginv1.ConfigureResponse, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if req.GetKind() != "processor" {
-		return &pluginv1.ConfigureResponse{Unsupported: req.GetKind() + "s aren't modeled by this plugin"}, nil
-	}
 	var raw map[string]any
 	if b := req.GetConfig(); len(b) > 0 {
 		if err := json.Unmarshal(b, &raw); err != nil {
@@ -143,6 +145,20 @@ func (s *Server) Configure(ctx context.Context, req *pluginv1.ConfigureRequest) 
 	}
 	id, name := req.GetComponentId(), req.GetNodeName()
 	inst := req.GetInstance()
+	switch req.GetKind() {
+	case "processor":
+	case "exporter":
+		if typ := collector.Type(id); typ != remotewrite.Type {
+			return &pluginv1.ConfigureResponse{Unsupported: "exporter type " + typ + " isn't modeled as a stage", Fidelity: pluginv1.Fidelity_FIDELITY_UNMODELLED}, nil
+		}
+		n, err := remotewrite.New(ctx, name, id, raw, s.ids)
+		if err != nil {
+			return &pluginv1.ConfigureResponse{Unsupported: err.Error(), Fidelity: pluginv1.Fidelity_FIDELITY_REAL}, nil
+		}
+		return s.add(n, pluginv1.Fidelity_FIDELITY_REAL), nil
+	default:
+		return &pluginv1.ConfigureResponse{Unsupported: req.GetKind() + "s aren't modeled by this plugin"}, nil
+	}
 	var (
 		n        graph.MetricsNode
 		err      error
@@ -170,10 +186,15 @@ func (s *Server) Configure(ctx context.Context, req *pluginv1.ConfigureRequest) 
 	if err != nil {
 		return &pluginv1.ConfigureResponse{Unsupported: err.Error(), Fidelity: fidelity}, nil
 	}
+	return s.add(n, fidelity), nil
+}
+
+// add keeps a stage and returns its handle.
+func (s *Server) add(n graph.MetricsNode, fidelity pluginv1.Fidelity) *pluginv1.ConfigureResponse {
 	s.next++
 	handle := strconv.Itoa(s.next)
 	s.stages[handle] = n
-	return &pluginv1.ConfigureResponse{Handle: handle, Fidelity: fidelity}, nil
+	return &pluginv1.ConfigureResponse{Handle: handle, Fidelity: fidelity}
 }
 
 func (s *Server) Apply(ctx context.Context, req *pluginv1.ApplyRequest) (*pluginv1.ApplyResponse, error) {

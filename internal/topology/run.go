@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"go.opentelemetry.io/collector/pdata/pmetric"
 
@@ -15,6 +16,11 @@ import (
 
 // CopyNode is the lineage node of copies made where data fans out.
 const CopyNode = "topology"
+
+// RemoteWriteExporter is the exporter type that runs as a stage (decision
+// 75): what it sends a backend is the series the real exporter makes.
+// Other exporters are joins: the items they send arrive as they are.
+const RemoteWriteExporter = "prometheusremotewrite"
 
 // Inputs are what a run needs besides the topology.
 type Inputs struct {
@@ -36,8 +42,13 @@ type Runner struct {
 	// collector has none.
 	plugins  map[string]*pluginhost.Plugin
 	noPlugin map[string]string
-	// Delivered collects, per backend, the items that reach it.
-	Delivered map[string][]unit.Metric
+	// exporters are the exporter stages, per collector and exporter.
+	exporters map[string]graph.MetricsNode
+	// Delivered collects, per backend, the items that reach it, in the
+	// order they arrive: OTLP items, and the series of remote-write
+	// exporters, which RemoteWrite marks.
+	Delivered   map[string][]unit.Metric
+	RemoteWrite map[lineage.SignalID]bool
 }
 
 // NewRunner prepares a run: it picks the plugin for each collector's
@@ -46,7 +57,8 @@ type Runner struct {
 // without a plugin gets a problem, and its processors are unverified.
 func NewRunner(ctx context.Context, f *File, v *Validation, in Inputs, log *lineage.Log) (*Runner, error) {
 	r := &Runner{f: f, v: v, in: in, log: log, ids: lineage.NewIDs("c"),
-		configs: map[string]*collector.Config{}, nodes: map[string][]graph.MetricsNode{}, Delivered: map[string][]unit.Metric{},
+		configs: map[string]*collector.Config{}, nodes: map[string][]graph.MetricsNode{}, exporters: map[string]graph.MetricsNode{},
+		Delivered: map[string][]unit.Metric{}, RemoteWrite: map[lineage.SignalID]bool{},
 		plugins: map[string]*pluginhost.Plugin{}, noPlugin: map[string]string{}}
 	var order []*pluginhost.Plugin
 	gates := map[*pluginhost.Plugin][]string{}
@@ -220,6 +232,9 @@ func (r *Runner) export(ctx context.Context, coll, exp string, items []unit.Metr
 		if err != nil {
 			return err
 		}
+		if to.Backend != "" && collector.Type(exp) == RemoteWriteExporter {
+			return r.remoteWrite(ctx, coll, exp, to.Backend, items)
+		}
 		if to.Backend != "" {
 			r.Delivered[to.Backend] = append(r.Delivered[to.Backend], items...)
 			return nil
@@ -227,6 +242,105 @@ func (r *Runner) export(ctx context.Context, coll, exp string, items []unit.Metr
 		return r.flow(ctx, to.Collector, map[string]bool{to.ID: true}, items, depth+1, "")
 	}
 	return fmt.Errorf("%s is neither joined nor external", key)
+}
+
+// remoteWrite runs items through a remote-write exporter's stage and
+// delivers the series it sends (decision 75). An exporter otelcov can't run
+// sends nothing it knows of: the items stop there, unverified.
+func (r *Runner) remoteWrite(ctx context.Context, coll, exp, backend string, items []unit.Metric) error {
+	key := coll + "/exporters/" + exp
+	n, ok := r.exporters[key]
+	name := exporterName(coll, exp)
+	if !ok {
+		raw := r.configs[coll].Exporters[exp]
+		if p := r.plugins[coll]; p != nil {
+			var st lineage.Stage
+			var err error
+			if n, st, err = p.Stage(ctx, "exporter", exp, name, raw, pluginhost.Instance{Collector: coll, Env: r.f.Collectors[coll].Env}, r.ids); err != nil {
+				return err
+			}
+			r.log.SetStage(name, st)
+		} else {
+			n = graph.Unsupported{NodeName: name, Reason: r.noPlugin[coll] + ", so the series " + exp + " sends are unknown"}
+			r.log.SetStage(name, lineage.Stage{Fidelity: lineage.Unmodelled})
+		}
+		if _, unsupported := n.(graph.Unsupported); !unsupported {
+			if refs := unresolved(raw, "", remoteWriteLocal); len(refs) > 0 {
+				n = &unresolvedEnv{MetricsNode: n, reason: fmt.Sprintf("%s's config has env references otelcov can't resolve (%s), so the series it sends may differ; add their values under env for %s",
+					exp, strings.Join(refs, ", "), coll)}
+			}
+		}
+		r.exporters[key] = n
+	}
+	out, err := graph.Process(ctx, []graph.MetricsNode{n}, items, r.log)
+	if err != nil {
+		return err
+	}
+	if _, unsupported := n.(graph.Unsupported); unsupported {
+		return nil
+	}
+	for _, it := range out {
+		r.RemoteWrite[it.ID] = true
+	}
+	r.Delivered[backend] = append(r.Delivered[backend], out...)
+	return nil
+}
+
+// remoteWriteLocal are the remote-write exporter settings the stage replaces
+// with its own (internal/nodes/remotewrite): env references in them don't
+// matter.
+var remoteWriteLocal = map[string]bool{"endpoint": true, "tls": true, "auth": true, "proxy_url": true, "headers": true,
+	"compression": true, "wal": true, "remote_write_queue": true, "retry_on_failure": true}
+
+// unresolved lists the settings of a component's config that still hold env
+// references, as dotted paths, except the top-level keys in skip.
+func unresolved(v any, path string, skip map[string]bool) []string {
+	var out []string
+	switch v := v.(type) {
+	case map[string]any:
+		for _, k := range Names(v) {
+			if path == "" && skip[k] {
+				continue
+			}
+			p := k
+			if path != "" {
+				p = path + "." + k
+			}
+			out = append(out, unresolved(v[k], p, nil)...)
+		}
+	case []any:
+		for i, x := range v {
+			out = append(out, unresolved(x, fmt.Sprintf("%s[%d]", path, i), nil)...)
+		}
+	case string:
+		if collector.Unresolved(v) {
+			out = append(out, path)
+		}
+	}
+	return out
+}
+
+// unresolvedEnv is a stage whose config has env references otelcov can't
+// resolve: what it does to every item is unverified.
+type unresolvedEnv struct {
+	graph.MetricsNode
+	reason string
+}
+
+func (u *unresolvedEnv) ProcessMetrics(ctx context.Context, in []unit.Metric) (graph.Output, error) {
+	out, err := u.MetricsNode.ProcessMetrics(ctx, in)
+	if err != nil {
+		return out, err
+	}
+	out.Events = append(eachEvent(in, lineage.Event{Node: u.Name(), Action: lineage.Unverified, Reason: u.reason}), out.Events...)
+	return out, nil
+}
+
+func (u *unresolvedEnv) Shutdown(ctx context.Context) error {
+	if sd, ok := u.MetricsNode.(graph.Shutdowner); ok {
+		return sd.Shutdown(ctx)
+	}
+	return nil
 }
 
 // pipelineNodes builds (once per collector instance) the processor nodes of
@@ -324,6 +438,9 @@ func (r *Runner) record(node string, events []lineage.Event) error {
 func (r *Runner) shutdown(ctx context.Context) {
 	for _, ns := range r.nodes {
 		graph.Shutdown(ctx, ns)
+	}
+	for _, n := range r.exporters {
+		graph.Shutdown(ctx, []graph.MetricsNode{n})
 	}
 }
 

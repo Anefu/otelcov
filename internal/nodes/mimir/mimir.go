@@ -1,9 +1,12 @@
-// Package mimir models how Grafana Mimir's OTLP endpoint turns OTLP metrics
-// into Prometheus series.
+// Package mimir models how Grafana Mimir stores what it receives: OTLP
+// metrics on its OTLP endpoint, and series on its remote-write endpoint
+// (decision 75).
 //
-// The conversion is Prometheus's own OTLP translator (prometheusremotewrite),
-// which Mimir's distributor is based on, configured from Mimir's per-tenant
-// limits. Outputs are Prometheus-shaped series items (see unit.NewSeries).
+// The OTLP conversion is Prometheus's own OTLP translator
+// (prometheusremotewrite), which Mimir's distributor is based on, configured
+// from Mimir's per-tenant limits. Remote-write series are stored as sent,
+// after Mimir's validation and label limits. Outputs are Prometheus-shaped
+// series items (see unit.NewSeries).
 package mimir
 
 import (
@@ -16,13 +19,16 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
+	pmodel "github.com/prometheus/common/model"
 	"github.com/prometheus/otlptranslator"
 	promconfig "github.com/prometheus/prometheus/config"
 	"github.com/prometheus/prometheus/model/exemplar"
 	"github.com/prometheus/prometheus/model/histogram"
 	"github.com/prometheus/prometheus/model/labels"
 	prw "github.com/prometheus/prometheus/storage/remote/otlptranslator/prometheusremotewrite"
+	"go.opentelemetry.io/collector/pdata/pmetric"
 	"sigs.k8s.io/yaml"
 
 	"github.com/Anefu/otelcov/internal/collector"
@@ -35,7 +41,7 @@ import (
 const Prefix = "backend/"
 
 // Type is the topology backend type this node models.
-const Type = "mimir-otlp"
+const Type = "mimir"
 
 // The Mimir versions the model is tested for (decision 72): the conformance
 // suite (TestConformance) runs real Mimir at both ends of the range, and any
@@ -47,11 +53,12 @@ const (
 )
 
 // note says what the model is.
-const note = "Prometheus's OTLP translator configured from Mimir's limits"
+const note = "Prometheus's OTLP translator configured from Mimir's limits, and Mimir's validation of remote-write series"
 
-// Fidelity is the model's for a deployed Mimir version (decisions 71, 72):
-// Prometheus's OTLP translator, configured from Mimir's limits, is otelcov's
-// own model of Mimir's OTLP ingestion. It passes conformance for the versions
+// Fidelity is the model's for a deployed Mimir version (decisions 71, 72,
+// 75): Prometheus's OTLP translator, configured from Mimir's limits, and
+// otelcov's own checks of remote-write series are its model of Mimir's
+// ingestion. It passes conformance for the versions
 // the differential suite covers; for others, or without a version, answers
 // that depend on it are modelled.
 func Fidelity(version string) lineage.Stage {
@@ -124,6 +131,10 @@ type Limits struct {
 	// limits otelcov doesn't model, set to other than Mimir's default;
 	// limits it doesn't know; runtime config it can't apply.
 	Unverified []string `json:"-"`
+	// UnverifiedOTLP says why answers through the backend's OTLP endpoint
+	// are unverified besides Unverified: unmodelled limits that only change
+	// what Mimir stores from OTLP.
+	UnverifiedOTLP []string `json:"-"`
 	// Assumed lists the load, timing and size limits set explicitly, as
 	// name=value; answers assume the tenant stays within them anyway.
 	Assumed []string `json:"-"`
@@ -146,12 +157,14 @@ type Source struct {
 // identifying resource attributes become job and instance, not target_info labels.
 var identifying = map[string]bool{"service.name": true, "service.namespace": true, "service.instance.id": true}
 
-// Node is the Mimir OTLP backend node.
+// Node is a Mimir backend node.
 type Node struct {
 	name     string
 	limits   Limits
 	promote  []string
 	settings prw.Settings
+	// rw marks the inputs that are series sent by remote write.
+	rw map[lineage.SignalID]bool
 }
 
 // Load reads a Mimir backend's limits for the tenant the stack writes as:
@@ -212,6 +225,8 @@ func Load(src Source) (Limits, error) {
 		case assumedLimits[k]:
 			l.Assumed = append(l.Assumed, k+"="+text(v))
 		case unmodelled && isDefault(v, u.def):
+		case unmodelled && u.otlp:
+			l.UnverifiedOTLP = append(l.UnverifiedOTLP, "Mimir limit "+k+" is "+text(v)+", which otelcov doesn't model: it "+u.what)
 		case unmodelled:
 			l.Unverified = append(l.Unverified, "Mimir limit "+k+" is "+text(v)+", which otelcov doesn't model: it "+u.what)
 		default:
@@ -343,6 +358,13 @@ func New(backend string, l Limits) *Node {
 
 func orTrue(b *bool) bool { return b == nil || *b }
 
+// RemoteWrite marks the inputs that are series a remote-write exporter sent
+// (decision 75); the others are OTLP items. It returns the node.
+func (n *Node) RemoteWrite(ids map[lineage.SignalID]bool) *Node {
+	n.rw = ids
+	return n
+}
+
 // LabelName is the label Mimir makes of a resource attribute with its
 // default limits, or "" if it can't make one.
 func LabelName(attr string) string {
@@ -398,6 +420,8 @@ type converted struct {
 	samples []unit.Sample
 	from    []lineage.SignalID
 	target  bool // target_info
+	// rw: sent by remote write, so stored as sent
+	rw bool
 	// for data series: the first input it came from
 	input unit.Metric
 }
@@ -421,23 +445,38 @@ func (n *Node) ProcessMetrics(ctx context.Context, in []unit.Metric) (graph.Outp
 		byKey   = map[string]*converted{}
 	)
 	for _, it := range in {
-		if len(n.limits.Unverified) > 0 {
+		rw := n.rw[it.ID]
+		unverified := n.limits.Unverified
+		if !rw {
+			unverified = append(append([]string(nil), unverified...), n.limits.UnverifiedOTLP...)
+		}
+		if len(unverified) > 0 {
 			out.Events = append(out.Events, lineage.Event{
-				Node: n.name, Signal: it.ID, Action: lineage.Unverified, Reason: strings.Join(n.limits.Unverified, "; "),
+				Node: n.name, Signal: it.ID, Action: lineage.Unverified, Reason: strings.Join(unverified, "; "),
 			})
 		}
-		app := &appender{byKey: map[string]*appended{}}
-		_, err := prw.NewPrometheusConverter(app).FromMetrics(ctx, it.Data, n.settings)
-		series := app.series
-		if err != nil {
-			// The metric is rejected. target_info for its resource may still
-			// be written, so the remaining series are kept.
-			out.Events = append(out.Events, lineage.Event{
-				Node: n.name, Signal: it.ID, Action: lineage.Dropped,
-				Reason: "Mimir's OTLP translation rejects it: " + err.Error(),
-			})
+		var series []*appended
+		if rw {
+			s, refused := received(it.Data)
+			if refused != "" {
+				out.Events = append(out.Events, lineage.Event{Node: n.name, Signal: it.ID, Action: lineage.Dropped, Reason: refused})
+				continue
+			}
+			series = []*appended{s}
+		} else {
+			app := &appender{byKey: map[string]*appended{}}
+			_, err := prw.NewPrometheusConverter(app).FromMetrics(ctx, it.Data, n.settings)
+			series = app.series
+			if err != nil {
+				// The metric is rejected. target_info for its resource may
+				// still be written, so the remaining series are kept.
+				out.Events = append(out.Events, lineage.Event{
+					Node: n.name, Signal: it.ID, Action: lineage.Dropped,
+					Reason: "Mimir's OTLP translation rejects it: " + err.Error(),
+				})
+			}
+			sort.Slice(series, func(i, j int) bool { return series[i].lset.String() < series[j].lset.String() })
 		}
-		sort.Slice(series, func(i, j int) bool { return series[i].lset.String() < series[j].lset.String() })
 		for _, ts := range series {
 			key := ts.lset.String()
 			cv, dup := byKey[key]
@@ -449,7 +488,7 @@ func (n *Node) ProcessMetrics(ctx context.Context, in []unit.Metric) (graph.Outp
 					cv.from = append(cv.from, it.ID)
 				}
 			} else {
-				cv = &converted{lset: ts.lset, from: []lineage.SignalID{it.ID}, input: it}
+				cv = &converted{lset: ts.lset, from: []lineage.SignalID{it.ID}, rw: rw, input: it}
 				byKey[key] = cv
 			}
 			for _, smp := range ts.samples {
@@ -490,6 +529,13 @@ func (n *Node) ProcessMetrics(ctx context.Context, in []unit.Metric) (graph.Outp
 		out.Signals = append(out.Signals, lineage.Signal{
 			ID: id, Node: n.name, Kind: "series", From: cv.from, Labels: cv.lset.Map(), Value: latest(cv.samples),
 		})
+		if cv.rw {
+			out.Events = append(out.Events, lineage.Event{
+				Node: n.name, Signal: id, Action: lineage.Derived, From: cv.from,
+				Reason: "stored as the remote-write exporter sent it", Detail: map[string]any{"remote_write": true},
+			})
+			continue
+		}
 		if cv.target {
 			out.Events = append(out.Events, lineage.Event{
 				Node: n.name, Signal: id, Action: lineage.Derived, From: cv.from,
@@ -500,6 +546,41 @@ func (n *Node) ProcessMetrics(ctx context.Context, in []unit.Metric) (graph.Outp
 		out.Events = append(out.Events, n.dataEvents(id, cv)...)
 	}
 	return out, nil
+}
+
+// received is a remote-write series as Mimir stores it, or why Mimir refuses
+// it (decision 75), as the conformance suite shows at 3.0 and 3.2: a label
+// with an empty value is no label; Mimir validates names with the legacy
+// scheme by default (name_validation_scheme), and label values must be
+// UTF-8.
+func received(md pmetric.Metrics) (s *appended, refused string) {
+	b := labels.NewScratchBuilder(0)
+	unit.SeriesLabels(md).Range(func(l labels.Label) {
+		if l.Value != "" {
+			b.Add(l.Name, l.Value)
+		}
+	})
+	lset := b.Labels()
+	name := lset.Get(labels.MetricName)
+	switch {
+	case name == "":
+		return nil, "Mimir refuses a remote-write series without a metric name"
+	case !pmodel.LegacyValidation.IsValidMetricName(name):
+		return nil, fmt.Sprintf("Mimir refuses remote-write series %q: its name isn't valid in Mimir's legacy name validation scheme", name)
+	}
+	lset.Range(func(l labels.Label) {
+		switch {
+		case refused != "" || l.Name == labels.MetricName:
+		case !pmodel.LegacyValidation.IsValidLabelName(l.Name):
+			refused = fmt.Sprintf("Mimir refuses remote-write series %s: label name %q isn't valid in Mimir's legacy name validation scheme", name, l.Name)
+		case !utf8.ValidString(l.Value):
+			refused = fmt.Sprintf("Mimir refuses remote-write series %s: label %s's value isn't valid UTF-8", name, l.Name)
+		}
+	})
+	if refused != "" {
+		return nil, refused
+	}
+	return &appended{lset: lset, samples: unit.SeriesSamples(md)}, ""
 }
 
 // dataEvents explains a data series: where its name and labels came from, and

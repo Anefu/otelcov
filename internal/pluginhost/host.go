@@ -46,6 +46,9 @@ type Info struct {
 	Path         string            `json:"-"`
 	// Processors are the processor types the plugin models.
 	Processors map[string]Component `json:"-"`
+	// Exporters are the exporter types the plugin runs as stages (decision
+	// 75).
+	Exporters map[string]Component `json:"-"`
 }
 
 // Component is how a plugin models a component type.
@@ -59,8 +62,16 @@ type Component struct {
 // ProcessorNote is a flow graph's note for a processor type: the plugin's
 // note, or, for a type it doesn't model, that results after it are
 // unverified.
-func (i Info) ProcessorNote(typ string) string {
-	c, ok := i.Processors[typ]
+func (i Info) ProcessorNote(typ string) string { return i.Note("processor", typ) }
+
+// Note is a flow graph's note for a component kind ("processor" or
+// "exporter") and type, as ProcessorNote.
+func (i Info) Note(kind, typ string) string {
+	comps := i.Processors
+	if kind == "exporter" {
+		comps = i.Exporters
+	}
+	c, ok := comps[typ]
 	if !ok || c.Fidelity == pluginv1.Fidelity_FIDELITY_UNMODELLED {
 		return NotModeled
 	}
@@ -140,11 +151,15 @@ func (h *Host) discover() error {
 			c := &candidate{conn: conn, info: Info{
 				Distribution: desc.GetDistribution(), Version: desc.GetVersion(), Modules: desc.GetModules(), Path: path,
 				Reviewed:   desc.GetReviewed().GetMin() + "–" + desc.GetReviewed().GetMax(),
-				Processors: map[string]Component{},
+				Processors: map[string]Component{}, Exporters: map[string]Component{},
 			}}
 			for _, comp := range desc.GetComponents() {
-				if comp.GetKind() == "processor" {
-					c.info.Processors[comp.GetType()] = Component{Fidelity: comp.GetFidelity(), Conformance: comp.GetConformance(), Note: comp.GetNote()}
+				info := Component{Fidelity: comp.GetFidelity(), Conformance: comp.GetConformance(), Note: comp.GetNote()}
+				switch comp.GetKind() {
+				case "processor":
+					c.info.Processors[comp.GetType()] = info
+				case "exporter":
+					c.info.Exporters[comp.GetType()] = info
 				}
 			}
 			var ok1, ok2 bool

@@ -7,19 +7,19 @@ collectors:
     version: 0.134.1
     tap: metrics/tap
 backends:
-  mimir-otlp:
-    type: mimir-otlp
+  mimir:
+    type: mimir
     version: 3.2.3
-    config: backend/mimir-otlp.yaml
+    config: backend/mimir.yaml
 consumers:
   rules:
     type: prometheus-rules
     paths: [rules/inference.rules.yaml]
-    reads: mimir-otlp
+    reads: mimir
   alertmanager:
     type: alertmanager
     config: alertmanager/alertmanager.yaml
     reads: rules
 joins:
   - from: collector/exporters/otlphttp/mimir
-    to: mimir-otlp
+    to: mimir

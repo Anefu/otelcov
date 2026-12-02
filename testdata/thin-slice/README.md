@@ -5,7 +5,7 @@ Hand-written inputs and expected outputs for the first end-to-end slice of the c
 ## The path
 
 ```
-recording ─▶ source/sdk-env ─▶ collector/k8sattributes ─▶ collector/batch ─▶ backend/mimir-otlp
+recording ─▶ source/sdk-env ─▶ collector/k8sattributes ─▶ collector/batch ─▶ backend/mimir
           ─▶ rule/inference:vllm_memory_bytes:max ─▶ alert/VLLMMemoryHigh ─▶ alertmanager/route
 ```
 
@@ -35,7 +35,7 @@ Covered answers are "modelled" (`covered_modelled`, decision 71): the paths cros
 | `k8s/pods-*.yaml` | Pods as the API returns them (spec + status) |
 | `topology.yaml` | One collector (`collector`, tapped at `metrics/tap`) joined to the Mimir backend; rules read Mimir, Alertmanager reads the rules |
 | `collector/collector.yaml` | Staging collector: the real `metrics` pipeline, plus the `metrics/tap` pipeline that produces recordings |
-| `backend/mimir-otlp.yaml` | Mimir limits that decide which resource attributes become labels |
+| `backend/mimir.yaml` | Mimir limits that decide which resource attributes become labels |
 | `rules/`, `alertmanager/` | The rule file and routing tree |
 | `requirements/vllm.yaml` | What "covered" means for this slice |
 | `scenarios/*.yaml` | One run each: data + config (pods + topology) + requirements + expected report |
@@ -101,3 +101,4 @@ otelcol-contrib validate --config=collector/collector.yaml
 - **Fidelity in verdicts** (decisions 67, 68, 70, 71; 2026-11-26): every status became "modelled". Covered paths list `collector/batch` (an approximation) and `backend/mimir-otlp` (the Mimir model, not yet tested against Mimir) in `modelled_by`; 02's break lists `backend/mimir-otlp`, which made the dropped series; 04's `covered_simulated` is `covered_modelled` with the same `simulated_by`. A `stages` section describes both. Signals, events and diagnoses didn't change.
 - **The Mimir model tested** (decisions 72, 73; 2026-11-26): the topology gives Mimir `version: 3.2.3`, in the range the conformance suite covers, so `backend/mimir-otlp` left `modelled_by` and `stages`; 02's break is `not_covered` again. Nothing else changed.
 - **Mimir limits as deployed** (decision 74; 2026-11-26): every report gains a `warning` problem at `mimir-otlp` saying answers assume the tenant stays within Mimir's rate, series, sample-time, query and rule limits. Nothing else changed.
+- **One Mimir backend type** (decision 75; 2026-12-02): the backend type `mimir-otlp` became `mimir`, which takes OTLP and remote write. The backend is now named `mimir` too (`backend/mimir.yaml`), so node `backend/mimir-otlp` is `backend/mimir` and the problem's `where` is `mimir`. Nothing else changed.

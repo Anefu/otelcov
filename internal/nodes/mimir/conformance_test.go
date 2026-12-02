@@ -20,13 +20,17 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang/snappy"
 	"github.com/prometheus/prometheus/model/histogram"
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/model/value"
+	"github.com/prometheus/prometheus/prompb"
+	writev2 "github.com/prometheus/prometheus/prompb/io/prometheus/write/v2"
 	"github.com/prometheus/prometheus/promql"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"sigs.k8s.io/yaml"
 
+	"github.com/Anefu/otelcov/internal/graph"
 	"github.com/Anefu/otelcov/internal/lineage"
 	"github.com/Anefu/otelcov/internal/unit"
 )
@@ -36,10 +40,12 @@ import (
 const EnvMimir = "OTELCOV_MIMIR"
 
 // TestConformance is the Mimir model's differential suite (decisions 71 to
-// 73). It starts the real Mimir at $OTELCOV_MIMIR, sends every generated
+// 73, 75). It starts the real Mimir at $OTELCOV_MIMIR, sends every generated
 // input under every set of limits (one tenant each) to both Mimir and the
-// model, and requires the stored series, labels and samples, to agree. CI
-// runs it at the ends of the tested range (TestedMin, TestedMax).
+// model, and requires the stored series, labels and samples, to agree:
+// OTLP inputs to the OTLP endpoint, and remote-write inputs, as remote write
+// 1.0 and 2.0, to the remote-write endpoint. CI runs it at the ends of the
+// tested range (TestedMin, TestedMax).
 func TestConformance(t *testing.T) {
 	bin := os.Getenv(EnvMimir)
 	if bin == "" {
@@ -52,9 +58,12 @@ func TestConformance(t *testing.T) {
 	base := time.Now().Add(-time.Minute).Truncate(time.Second)
 	type run struct {
 		tenant string
-		in     input
+		name   string
 		set    limitSet
-		push   []string
+		// send pushes the input to Mimir; model runs it through the model.
+		send  func() []string
+		model func() series
+		push  []string
 	}
 	var runs []*run
 	for _, set := range limitSets {
@@ -63,7 +72,32 @@ func TestConformance(t *testing.T) {
 			continue
 		}
 		for _, in := range inputs {
-			runs = append(runs, &run{tenant: in.name + "--" + set.name, in: in, set: set})
+			r := &run{tenant: in.name + "--" + set.name, name: in.name, set: set}
+			r.send = func() (out []string) {
+				for _, md := range in.requests(base) {
+					out = append(out, m.push(t, r.tenant, md))
+				}
+				return out
+			}
+			r.model = func() series { return model(t, m.source(r.tenant), in.requests(base)) }
+			runs = append(runs, r)
+		}
+		for _, in := range rwInputs {
+			for _, v2 := range []bool{false, true} {
+				name := in.name + "-v1"
+				if v2 {
+					name = in.name + "-v2"
+				}
+				r := &run{tenant: name + "--" + set.name, name: name, set: set}
+				r.send = func() (out []string) {
+					for _, req := range in.requests(base) {
+						out = append(out, m.pushRW(t, r.tenant, req, v2))
+					}
+					return out
+				}
+				r.model = func() series { return modelRW(t, m.source(r.tenant), in.requests(base)) }
+				runs = append(runs, r)
+			}
 		}
 	}
 	overrides := map[string]any{}
@@ -76,14 +110,12 @@ func TestConformance(t *testing.T) {
 	m.start(t, overrides)
 
 	for _, r := range runs {
-		for _, md := range r.in.requests(base) {
-			r.push = append(r.push, m.push(t, r.tenant, md))
-		}
+		r.push = r.send()
 	}
 	for _, r := range runs {
-		t.Run(r.in.name+"/"+r.set.name, func(t *testing.T) {
+		t.Run(r.name+"/"+r.set.name, func(t *testing.T) {
 			got := m.stored(t, r.tenant, base)
-			want := model(t, m.source(r.tenant), r.in.requests(base))
+			want := r.model()
 			if len(got) == 0 {
 				t.Fatalf("Mimir stored nothing; push responses: %q", r.push)
 			}
@@ -177,8 +209,8 @@ func model(t *testing.T, src Source, requests []pmetric.Metrics) series {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(l.Unverified) > 0 {
-		t.Fatalf("the model doesn't vouch for these limits: %q", l.Unverified)
+	if len(l.Unverified) > 0 || len(l.UnverifiedOTLP) > 0 {
+		t.Fatalf("the model doesn't vouch for these limits: %q", append(l.Unverified, l.UnverifiedOTLP...))
 	}
 	var items []unit.Metric
 	for _, md := range requests {
@@ -190,6 +222,37 @@ func model(t *testing.T, src Source, requests []pmetric.Metrics) series {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return stored(out)
+}
+
+// modelRW runs the Mimir model over remote-write requests, one series item
+// per series sent, as the remote-write exporter's stage makes them.
+func modelRW(t *testing.T, src Source, requests [][]rwSeries) series {
+	l, err := Load(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l.Unverified) > 0 {
+		t.Fatalf("the model doesn't vouch for these limits: %q", l.Unverified)
+	}
+	var items []unit.Metric
+	rw := map[lineage.SignalID]bool{}
+	for _, req := range requests {
+		for _, s := range req {
+			id := lineage.SignalID("s" + strconv.Itoa(len(items)+1))
+			items = append(items, unit.Metric{ID: id, Data: unit.NewSeries(s.labels, s.samples...)})
+			rw[id] = true
+		}
+	}
+	out, err := New("conformance", l).RemoteWrite(rw).ProcessMetrics(context.Background(), items)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stored(out)
+}
+
+// stored is what the model stores, as the comparison reads it.
+func stored(out graph.Output) series {
 	got := series{}
 	for _, it := range out.Items {
 		var s []string
@@ -401,6 +464,80 @@ func (m *mimirProc) push(t *testing.T, tenant string, md pmetric.Metrics) string
 		req.Header.Set("Content-Type", "application/x-protobuf")
 		req.Header.Set("X-Scope-OrgID", tenant)
 		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode >= 500 && attempt < 20 {
+			time.Sleep(500 * time.Millisecond)
+			continue
+		}
+		return strconv.Itoa(resp.StatusCode) + " " + strings.TrimSpace(string(answer))
+	}
+}
+
+// pushRW sends one remote-write request for a tenant, as remote write 1.0 or
+// 2.0, and returns Mimir's answer like push.
+func (m *mimirProc) pushRW(t *testing.T, tenant string, req []rwSeries, v2 bool) string {
+	t.Helper()
+	var (
+		body        []byte
+		err         error
+		contentType = "application/x-protobuf"
+		version     = "0.1.0"
+	)
+	if v2 {
+		contentType, version = "application/x-protobuf;proto=io.prometheus.write.v2.Request", "2.0.0"
+		st := writev2.NewSymbolTable()
+		var w writev2.Request
+		for _, s := range req {
+			var ts writev2.TimeSeries
+			ts.LabelsRefs = st.SymbolizeLabels(s.labels, nil)
+			for i, smp := range s.samples {
+				switch {
+				case s.ints[i] != nil:
+					ts.Histograms = append(ts.Histograms, writev2.FromIntHistogram(smp.T.UnixMilli(), s.ints[i]))
+				case smp.H != nil:
+					ts.Histograms = append(ts.Histograms, writev2.FromFloatHistogram(smp.T.UnixMilli(), smp.H))
+				default:
+					ts.Samples = append(ts.Samples, writev2.Sample{Value: smp.V, Timestamp: smp.T.UnixMilli()})
+				}
+			}
+			ts.Metadata.Type = writev2.Metadata_METRIC_TYPE_GAUGE
+			w.Timeseries = append(w.Timeseries, ts)
+		}
+		w.Symbols = st.Symbols()
+		body, err = w.Marshal()
+	} else {
+		var w prompb.WriteRequest
+		for _, s := range req {
+			ts := prompb.TimeSeries{Labels: prompb.FromLabels(s.labels, nil)}
+			for i, smp := range s.samples {
+				switch {
+				case s.ints[i] != nil:
+					ts.Histograms = append(ts.Histograms, prompb.FromIntHistogram(smp.T.UnixMilli(), s.ints[i]))
+				case smp.H != nil:
+					ts.Histograms = append(ts.Histograms, prompb.FromFloatHistogram(smp.T.UnixMilli(), smp.H))
+				default:
+					ts.Samples = append(ts.Samples, prompb.Sample{Value: smp.V, Timestamp: smp.T.UnixMilli()})
+				}
+			}
+			w.Timeseries = append(w.Timeseries, ts)
+		}
+		body, err = w.Marshal()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	body = snappy.Encode(nil, body)
+	for attempt := 0; ; attempt++ {
+		r, _ := http.NewRequest(http.MethodPost, m.http+"/api/v1/push", bytes.NewReader(body))
+		r.Header.Set("Content-Type", contentType)
+		r.Header.Set("Content-Encoding", "snappy")
+		r.Header.Set("X-Prometheus-Remote-Write-Version", version)
+		r.Header.Set("X-Scope-OrgID", tenant)
+		resp, err := http.DefaultClient.Do(r)
 		if err != nil {
 			t.Fatal(err)
 		}

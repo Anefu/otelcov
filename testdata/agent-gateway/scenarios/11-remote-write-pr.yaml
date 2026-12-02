@@ -1,0 +1,16 @@
+# A PR turns off the remote-write exporter's resource_to_telemetry_conversion:
+# the series no longer carry k8s_container_name or team, which the rule
+# selects, so neither pod is watched.
+name: 11-remote-write-pr
+description: "A PR turns off resource_to_telemetry_conversion."
+eval_time: 2026-10-23T10:00:30Z
+
+data:
+  snapshot: ../recordings/staging.meta.yaml
+
+config:
+  pods: ../k8s/pods.yaml
+  topology: ../topology-remote-write-pr.yaml
+
+requirements: ../requirements/vllm.yaml
+expected: ../expected/11-remote-write-pr.report.json

@@ -1,0 +1,15 @@
+# The gateway writes with remote write, resource attributes as labels: both
+# vLLM pods reach VLLMMemoryHigh, as over OTLP.
+name: 10-remote-write
+description: "The gateway writes to Mimir with remote write."
+eval_time: 2026-10-23T10:00:30Z
+
+data:
+  snapshot: ../recordings/staging.meta.yaml
+
+config:
+  pods: ../k8s/pods.yaml
+  topology: ../topology-remote-write.yaml
+
+requirements: ../requirements/vllm.yaml
+expected: ../expected/10-remote-write.report.json
