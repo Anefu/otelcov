@@ -29,7 +29,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gogo/protobuf/proto"
 	"github.com/golang/snappy"
 	prwexporter "github.com/open-telemetry/opentelemetry-collector-contrib/exporter/prometheusremotewriteexporter"
 	"github.com/prometheus/prometheus/model/histogram"
@@ -256,7 +255,7 @@ func (n *Node) receive(w http.ResponseWriter, r *http.Request) {
 	var samples, histograms int
 	if strings.Contains(r.Header.Get("Content-Type"), "io.prometheus.write.v2.Request") {
 		var req writev2.Request
-		if err := proto.Unmarshal(raw, &req); err != nil {
+		if err := req.Unmarshal(raw); err != nil {
 			fail(fmt.Errorf("remote write 2: %w", err))
 			return
 		}
@@ -279,7 +278,7 @@ func (n *Node) receive(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		var req prompb.WriteRequest
-		if err := proto.Unmarshal(raw, &req); err != nil {
+		if err := req.Unmarshal(raw); err != nil {
 			fail(fmt.Errorf("remote write 1: %w", err))
 			return
 		}
