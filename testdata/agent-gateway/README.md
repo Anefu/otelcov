@@ -1,6 +1,6 @@
 # Agent + gateway fixtures
 
-Hand-written inputs and golden reports for the owner's topology: OpenTelemetry Collector **daemonset agents** (tapped) forwarding to a **gateway**, which writes to Mimir. Every processor runs as real collector-contrib code (0.139, which behaves like 0.134 here), except `k8sattributes` and `resourcedetection`, which are custom nodes, and `batch` / `memory_limiter`, which pass data through unchanged.
+Hand-written inputs and golden reports for the owner's topology: OpenTelemetry Collector **daemonset agents** (tapped) forwarding to a **gateway**, which writes to Mimir. Every processor runs as real collector-contrib code, at the version the collector runs: 0.134 for the 0.134.1 collectors, from the 0.134 plugin build, and 0.139 for the remote-write gateway (scenarios 10–12) (decision 76), except `k8sattributes` and `resourcedetection`, which are custom nodes, and `batch` / `memory_limiter`, which pass data through unchanged.
 
 The data and configs are synthetic, shaped like a small kind cluster (`kind-worker`, `kind-worker2`), so the same scenarios can be re-run later against a real recording from a kind cluster.
 
@@ -98,3 +98,5 @@ and update the `sha256` fields, or the report will warn that the topology may be
 - **Fidelity in verdicts** (decisions 67, 68, 70, 71; 2026-11-26): covered answers are `covered_modelled`, listing `agent/batch`, `gateway/memory_limiter`, `gateway/batch` and `backend/mimir` in `modelled_by`; not covered answers are `not_covered_modelled`, listing `backend/mimir`, which made the dropped series. A `stages` section describes them. 03 and 09 didn't change; signals, events and diagnoses didn't change anywhere.
 - **The Mimir model tested** (decisions 72, 73; 2026-11-26): the topologies give Mimir `version: 3.2.3`, in the range the conformance suite covers, so `backend/mimir` left `modelled_by` and `stages`, and the breaks in 02, 04, 05 and 08 are `not_covered` again. Nothing else changed.
 - **Mimir limits as deployed** (decision 74; 2026-11-26): every report gains a `warning` problem at `mimir` saying answers assume the tenant stays within Mimir's rate, series, sample-time, query and rule limits. Nothing else changed.
+- **10–12 created** (decision 75; 2026-12-02): the gateway writing by remote write; the backend type is `mimir` in every topology. Earlier reports didn't change.
+- **Two plugin builds** (decision 76; 2026-12-02): the 0.134.1 collectors now run in the plugin built from collector-contrib 0.134, rather than 0.139's code. Every golden report stayed the same.
