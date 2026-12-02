@@ -9,9 +9,9 @@ import (
 
 	"go.opentelemetry.io/collector/pdata/pmetric"
 
-	"github.com/Anefu/otelcov/internal/lineage"
+	"github.com/Anefu/otelcov/internal/kit/lineage"
+	"github.com/Anefu/otelcov/internal/kit/unit"
 	"github.com/Anefu/otelcov/internal/pluginhost"
-	"github.com/Anefu/otelcov/internal/unit"
 )
 
 const agentCfg = `

@@ -11,9 +11,9 @@ import (
 
 	"go.opentelemetry.io/collector/pdata/pmetric"
 
-	"github.com/Anefu/otelcov/internal/graph"
-	"github.com/Anefu/otelcov/internal/lineage"
-	"github.com/Anefu/otelcov/internal/unit"
+	"github.com/Anefu/otelcov/internal/kit/graph"
+	"github.com/Anefu/otelcov/internal/kit/lineage"
+	"github.com/Anefu/otelcov/internal/kit/unit"
 )
 
 // Name is the node name used in lineage.

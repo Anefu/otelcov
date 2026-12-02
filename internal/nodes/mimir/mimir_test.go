@@ -12,8 +12,8 @@ import (
 	"github.com/prometheus/prometheus/model/labels"
 	"go.opentelemetry.io/collector/pdata/pmetric"
 
-	"github.com/Anefu/otelcov/internal/lineage"
-	"github.com/Anefu/otelcov/internal/unit"
+	"github.com/Anefu/otelcov/internal/kit/lineage"
+	"github.com/Anefu/otelcov/internal/kit/unit"
 )
 
 func item(id string, temporality pmetric.AggregationTemporality, name string) unit.Metric {

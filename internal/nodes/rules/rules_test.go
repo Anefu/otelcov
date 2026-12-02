@@ -9,9 +9,9 @@ import (
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/promql/parser"
 
-	"github.com/Anefu/otelcov/internal/lineage"
+	"github.com/Anefu/otelcov/internal/kit/lineage"
+	"github.com/Anefu/otelcov/internal/kit/unit"
 	"github.com/Anefu/otelcov/internal/rulefile"
-	"github.com/Anefu/otelcov/internal/unit"
 )
 
 var at = time.Date(2026, 10, 23, 10, 0, 30, 0, time.UTC)

@@ -14,7 +14,7 @@ import (
 	"io"
 
 	"github.com/Anefu/otelcov/internal/flowgraph"
-	"github.com/Anefu/otelcov/internal/lineage"
+	"github.com/Anefu/otelcov/internal/kit/lineage"
 	"github.com/Anefu/otelcov/internal/report"
 	"github.com/Anefu/otelcov/internal/topology"
 )

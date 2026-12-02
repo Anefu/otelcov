@@ -1,0 +1,16 @@
+// The modules developed together (decision 76): the core, the kit, the plugin
+// protocol, the otelcol-contrib plugin's code and its 0.139 build. The 0.134
+// build (cmd/otelcov-plugin-otelcol-contrib-0.134) isn't here: a workspace
+// selects one version of each dependency for all its modules, which would
+// raise it to 0.139. Build it with GOWORK=off.
+go 1.24.0
+
+toolchain go1.24.13
+
+use (
+	.
+	./cmd/otelcov-plugin-otelcol-contrib-0.139
+	./internal/kit
+	./internal/plugins/otelcolcontrib
+	./pkg/plugin
+)

@@ -40,8 +40,8 @@ import (
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"sigs.k8s.io/yaml"
 
-	"github.com/Anefu/otelcov/internal/collector"
-	"github.com/Anefu/otelcov/internal/nodes/resourcedetection"
+	"github.com/Anefu/otelcov/internal/kit/collector"
+	"github.com/Anefu/otelcov/internal/kit/nodes/resourcedetection"
 	"github.com/Anefu/otelcov/internal/scenario"
 )
 

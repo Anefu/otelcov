@@ -12,7 +12,7 @@ import (
 	"github.com/prometheus/common/model"
 
 	"github.com/Anefu/otelcov/internal/alerting"
-	"github.com/Anefu/otelcov/internal/lineage"
+	"github.com/Anefu/otelcov/internal/kit/lineage"
 )
 
 // Name is the node name used in lineage.

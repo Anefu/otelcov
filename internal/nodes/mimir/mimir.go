@@ -31,10 +31,10 @@ import (
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"sigs.k8s.io/yaml"
 
-	"github.com/Anefu/otelcov/internal/collector"
-	"github.com/Anefu/otelcov/internal/graph"
-	"github.com/Anefu/otelcov/internal/lineage"
-	"github.com/Anefu/otelcov/internal/unit"
+	"github.com/Anefu/otelcov/internal/kit/collector"
+	"github.com/Anefu/otelcov/internal/kit/graph"
+	"github.com/Anefu/otelcov/internal/kit/lineage"
+	"github.com/Anefu/otelcov/internal/kit/unit"
 )
 
 // Prefix starts backend node names in lineage: "backend/<backend name>".

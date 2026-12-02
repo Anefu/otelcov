@@ -9,7 +9,7 @@ import (
 	"github.com/prometheus/prometheus/model/labels"
 
 	"github.com/Anefu/otelcov/internal/alerting"
-	"github.com/Anefu/otelcov/internal/lineage"
+	"github.com/Anefu/otelcov/internal/kit/lineage"
 )
 
 const config = `

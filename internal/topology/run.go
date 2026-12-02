@@ -7,11 +7,11 @@ import (
 
 	"go.opentelemetry.io/collector/pdata/pmetric"
 
-	"github.com/Anefu/otelcov/internal/collector"
-	"github.com/Anefu/otelcov/internal/graph"
-	"github.com/Anefu/otelcov/internal/lineage"
+	"github.com/Anefu/otelcov/internal/kit/collector"
+	"github.com/Anefu/otelcov/internal/kit/graph"
+	"github.com/Anefu/otelcov/internal/kit/lineage"
+	"github.com/Anefu/otelcov/internal/kit/unit"
 	"github.com/Anefu/otelcov/internal/pluginhost"
-	"github.com/Anefu/otelcov/internal/unit"
 )
 
 // CopyNode is the lineage node of copies made where data fans out.

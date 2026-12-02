@@ -6,8 +6,8 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/Anefu/otelcov/internal/lineage"
-	"github.com/Anefu/otelcov/internal/nodes/nodetest"
+	"github.com/Anefu/otelcov/internal/kit/lineage"
+	"github.com/Anefu/otelcov/internal/kit/nodes/nodetest"
 )
 
 func run(t *testing.T, snap, cfg []corev1.Pod, attrs map[string]string) (map[string]string, []lineage.Event) {

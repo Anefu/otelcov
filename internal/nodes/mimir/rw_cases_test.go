@@ -10,7 +10,7 @@ import (
 	"github.com/prometheus/prometheus/model/labels"
 	"github.com/prometheus/prometheus/model/value"
 
-	"github.com/Anefu/otelcov/internal/unit"
+	"github.com/Anefu/otelcov/internal/kit/unit"
 )
 
 // The conformance suite's generated remote-write cases (decision 75): series

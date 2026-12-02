@@ -4,39 +4,20 @@ go 1.24.0
 
 toolchain go1.24.13
 
-// Pinned to collector-contrib 0.139 (decision 66): otelcov's answers hold for
-// collectors 0.134 to 0.139. pdata v1.45.0 ships with core and contrib v0.139.0.
+// The core links no collector code (decision 67): the stage plugins
+// (cmd/otelcov-plugin-otelcol-contrib-*) do, each its own module (decision
+// 76). The core's Prometheus, Alertmanager and Kubernetes versions are
+// collector-contrib 0.139's.
 require (
-	// k8sattributes parses container images with it, as upstream does.
-	github.com/distribution/reference v0.6.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/exporter/prometheusremotewriteexporter v0.139.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/pkg/ottl v0.139.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/processor/attributesprocessor v0.139.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/processor/deltatocumulativeprocessor v0.139.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/processor/filterprocessor v0.139.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/processor/metricstransformprocessor v0.139.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/processor/resourceprocessor v0.139.0
-	github.com/open-telemetry/opentelemetry-collector-contrib/processor/transformprocessor v0.139.0
-	// Same Prometheus and Alertmanager versions as collector-contrib 0.139.
+	github.com/Anefu/otelcov/internal/kit v0.0.0
+	github.com/Anefu/otelcov/pkg/plugin v0.0.0
 	github.com/prometheus/alertmanager v0.28.1
 	github.com/prometheus/common v0.67.2
 	github.com/prometheus/otlptranslator v1.0.0
 	github.com/prometheus/prometheus v0.307.1
-	go.opentelemetry.io/collector/component v1.45.0
-	go.opentelemetry.io/collector/component/componenttest v0.139.0
-	go.opentelemetry.io/collector/confmap v1.45.0
-	go.opentelemetry.io/collector/confmap/xconfmap v0.139.0
-	go.opentelemetry.io/collector/consumer v1.45.0
-	go.opentelemetry.io/collector/consumer/consumertest v0.139.0
-	go.opentelemetry.io/collector/featuregate v1.45.0
 	go.opentelemetry.io/collector/pdata v1.45.0
-	go.opentelemetry.io/collector/pipeline v1.45.0
-	go.opentelemetry.io/collector/processor v1.45.0
-	go.opentelemetry.io/collector/processor/processortest v0.139.0
-	// Same Kubernetes versions as collector-contrib 0.139's k8sattributes processor.
 	k8s.io/api v0.34.1
 	k8s.io/apimachinery v0.34.1
-	sigs.k8s.io/json v0.0.0-20241014173422-cfa47c3a1cc8
 	sigs.k8s.io/yaml v1.6.0
 )
 
@@ -50,18 +31,18 @@ require (
 	google.golang.org/protobuf v1.36.10
 )
 
+replace (
+	github.com/Anefu/otelcov/internal/kit => ./internal/kit
+	github.com/Anefu/otelcov/pkg/plugin => ./pkg/plugin
+)
+
 // Code generators for proto/, run with go tool (see AGENTS.md, Commands).
 tool (
 	google.golang.org/grpc/cmd/protoc-gen-go-grpc
 	google.golang.org/protobuf/cmd/protoc-gen-go
 )
 
-require (
-	github.com/golang/snappy v1.0.0
-	go.opentelemetry.io/collector/exporter v1.45.0
-	go.opentelemetry.io/collector/exporter/exportertest v0.139.0
-	go.uber.org/zap v1.27.0
-)
+require github.com/golang/snappy v1.0.0
 
 require (
 	cloud.google.com/go/auth v0.16.5 // indirect

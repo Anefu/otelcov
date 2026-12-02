@@ -7,14 +7,14 @@ import (
 
 	"go.opentelemetry.io/collector/pdata/pmetric"
 
-	"github.com/Anefu/otelcov/internal/pluginwire"
-	"github.com/Anefu/otelcov/internal/unit"
+	"github.com/Anefu/otelcov/internal/kit/pluginwire"
+	"github.com/Anefu/otelcov/internal/kit/unit"
 	"github.com/Anefu/otelcov/pkg/plugin/pluginv1"
 )
 
 func TestServer(t *testing.T) {
 	ctx := context.Background()
-	s := New()
+	s := New(Range{Min: "0.134", Max: "0.139"})
 	d, _ := s.Describe(ctx, &pluginv1.DescribeRequest{})
 	if d.GetDistribution() != "otelcol-contrib" || d.GetReviewed().GetMin() != "0.134" || d.GetReviewed().GetMax() != "0.139" {
 		t.Errorf("describe: %v", d)
@@ -31,7 +31,7 @@ func TestServer(t *testing.T) {
 	if _, err := s.Init(ctx, &pluginv1.InitRequest{FeatureGates: []string{"no.such.gate"}}); err == nil {
 		t.Error("an unknown feature gate is an error, as in the collector")
 	}
-	s = New()
+	s = New(Range{Min: "0.134", Max: "0.139"})
 	if _, err := s.Init(ctx, &pluginv1.InitRequest{}); err != nil {
 		t.Fatal(err)
 	}

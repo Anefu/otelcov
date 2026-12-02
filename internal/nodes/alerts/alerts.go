@@ -14,12 +14,12 @@ import (
 	"github.com/prometheus/prometheus/model/labels"
 
 	"github.com/Anefu/otelcov/internal/alerting"
-	"github.com/Anefu/otelcov/internal/lineage"
+	"github.com/Anefu/otelcov/internal/kit/lineage"
+	"github.com/Anefu/otelcov/internal/kit/unit"
 	"github.com/Anefu/otelcov/internal/nodes/rules"
 	"github.com/Anefu/otelcov/internal/promqlx"
 	"github.com/Anefu/otelcov/internal/ruleeval"
 	"github.com/Anefu/otelcov/internal/rulefile"
-	"github.com/Anefu/otelcov/internal/unit"
 )
 
 // Prefix starts the node name of each alerting rule: "alert/<alertname>".

@@ -7,7 +7,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/Anefu/otelcov/internal/kube"
+	"github.com/Anefu/otelcov/internal/kit/kube"
 )
 
 const (

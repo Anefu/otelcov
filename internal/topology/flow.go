@@ -3,8 +3,8 @@ package topology
 import (
 	"strings"
 
-	"github.com/Anefu/otelcov/internal/collector"
 	"github.com/Anefu/otelcov/internal/flowgraph"
+	"github.com/Anefu/otelcov/internal/kit/collector"
 	"github.com/Anefu/otelcov/internal/nodes/mimir"
 	"github.com/Anefu/otelcov/internal/nodes/sdkenv"
 	"github.com/Anefu/otelcov/internal/nodes/source"

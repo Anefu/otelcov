@@ -10,7 +10,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/Anefu/otelcov/internal/nodes/resourcedetection"
+	"github.com/Anefu/otelcov/internal/kit/nodes/resourcedetection"
 )
 
 // Scenario is one run. All paths are absolute after Load.

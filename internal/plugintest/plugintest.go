@@ -6,21 +6,48 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/Anefu/otelcov/internal/pluginhost"
 )
 
+// Plugin is a stage plugin command in this repository: its own module
+// (decision 76), in cmd/<Name>.
+type Plugin struct {
+	Name string
+	// Alone: the module is built on its own, outside go.work, so the
+	// workspace doesn't raise its dependencies.
+	Alone bool
+}
+
 // Plugins are the stage plugin commands in this repository.
-var Plugins = []string{"github.com/Anefu/otelcov/cmd/otelcov-plugin-otelcol-contrib"}
+var Plugins = []Plugin{
+	{Name: "otelcov-plugin-otelcol-contrib-0.134", Alone: true},
+	{Name: "otelcov-plugin-otelcol-contrib-0.139"},
+}
+
+// Root is the repository's root directory.
+func Root() string {
+	_, file, _, _ := runtime.Caller(0)
+	return filepath.Join(filepath.Dir(file), "..", "..")
+}
 
 // Build compiles the stage plugins into dir.
 func Build(dir string) error {
-	for _, pkg := range Plugins {
-		out := filepath.Join(dir, filepath.Base(pkg))
-		cmd := exec.Command("go", "build", "-o", out, pkg)
+	for _, p := range Plugins {
+		out, err := filepath.Abs(filepath.Join(dir, p.Name))
+		if err != nil {
+			return err
+		}
+		cmd := exec.Command("go", "build", "-o", out, ".")
+		cmd.Dir = filepath.Join(Root(), "cmd", p.Name)
+		cmd.Env = os.Environ()
+		if p.Alone {
+			cmd.Env = append(cmd.Env, "GOWORK=off")
+		}
 		if b, err := cmd.CombinedOutput(); err != nil {
-			return fmt.Errorf("building %s: %w\n%s", pkg, err, b)
+			return fmt.Errorf("building %s: %w\n%s", p.Name, err, b)
 		}
 	}
 	return nil

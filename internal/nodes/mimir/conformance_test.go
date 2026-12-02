@@ -30,9 +30,9 @@ import (
 	"go.opentelemetry.io/collector/pdata/pmetric"
 	"sigs.k8s.io/yaml"
 
-	"github.com/Anefu/otelcov/internal/graph"
-	"github.com/Anefu/otelcov/internal/lineage"
-	"github.com/Anefu/otelcov/internal/unit"
+	"github.com/Anefu/otelcov/internal/kit/graph"
+	"github.com/Anefu/otelcov/internal/kit/lineage"
+	"github.com/Anefu/otelcov/internal/kit/unit"
 )
 
 // EnvMimir names the environment variable with the path of a Mimir binary

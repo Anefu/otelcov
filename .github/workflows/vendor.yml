@@ -5,8 +5,8 @@
 # (sum.golang.org) and publishes go.mod, go.sum and vendor/ on a side branch,
 # so builds elsewhere can run offline with -mod=vendor.
 #
-# Source branches never contain vendor/. Copy go.mod and go.sum back from the
-# deps branch when they change.
+# Source branches never contain vendor/. Copy every go.mod and go.sum (and
+# go.work.sum) back from the deps branch when they change.
 name: vendor
 
 on:
@@ -37,13 +37,20 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      # Every module on its own (tidy ignores go.work), then one vendor
+      # directory for the workspace and one for the 0.134 plugin build, which
+      # is built outside the workspace (decision 76). Never `go work sync`:
+      # it would raise the plugin code's lowest versions to the workspace's.
       - name: Resolve and vendor
         run: |
-          go mod tidy
-          go mod verify
-          go mod vendor
-          # -tags tools also builds internal/deps, proving every pinned package was vendored.
+          for m in pkg/plugin internal/kit internal/plugins/otelcolcontrib cmd/otelcov-plugin-otelcol-contrib-0.134 cmd/otelcov-plugin-otelcol-contrib-0.139 .; do
+            (cd "$m" && GOWORK=off go mod tidy && GOWORK=off go mod verify)
+          done
+          go work vendor
+          (cd cmd/otelcov-plugin-otelcol-contrib-0.134 && GOWORK=off go mod vendor)
+          # -tags tools also builds the dependency pins, proving every pinned package was vendored.
           go build -mod=vendor -tags tools ./...
+          (cd cmd/otelcov-plugin-otelcol-contrib-0.134 && GOWORK=off go build -mod=vendor ./...)
 
       - name: Push deps branch
         env:
@@ -52,6 +59,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "deps/${SOURCE_BRANCH}"
-          git add -f go.mod go.sum vendor
+          git add -f go.work.sum vendor cmd/otelcov-plugin-otelcol-contrib-0.134/vendor $(git ls-files '*go.mod' '*go.sum')
           git commit -q -m "Vendor dependencies for ${GITHUB_SHA}"
           git push -f origin "deps/${SOURCE_BRANCH}"

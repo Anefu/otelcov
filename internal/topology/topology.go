@@ -14,7 +14,7 @@ import (
 
 	"sigs.k8s.io/yaml"
 
-	"github.com/Anefu/otelcov/internal/collector"
+	"github.com/Anefu/otelcov/internal/kit/collector"
 )
 
 // File is a topology file. Paths are absolute after Load.

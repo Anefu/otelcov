@@ -24,11 +24,11 @@ import (
 	"time"
 
 	"github.com/Anefu/otelcov/internal/htmlreport"
-	"github.com/Anefu/otelcov/internal/lineage"
+	"github.com/Anefu/otelcov/internal/kit/lineage"
+	"github.com/Anefu/otelcov/internal/kit/version"
 	"github.com/Anefu/otelcov/internal/pluginhost"
 	"github.com/Anefu/otelcov/internal/report"
 	"github.com/Anefu/otelcov/internal/scenario"
-	"github.com/Anefu/otelcov/internal/version"
 )
 
 func main() {

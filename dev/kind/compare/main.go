@@ -35,7 +35,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 
 	"github.com/Anefu/otelcov/internal/htmlreport"
-	"github.com/Anefu/otelcov/internal/kube"
+	"github.com/Anefu/otelcov/internal/kit/kube"
 	"github.com/Anefu/otelcov/internal/report"
 	"github.com/Anefu/otelcov/internal/requirements"
 	"github.com/Anefu/otelcov/internal/scenario"

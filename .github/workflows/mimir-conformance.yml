@@ -10,7 +10,9 @@ on:
     branches-ignore: ["deps/**"]
     paths:
       - "internal/nodes/mimir/**"
-      - "internal/unit/**"
+      - "internal/kit/unit/**"
+      - "internal/kit/go.mod"
+      - "go.work"
       - "go.mod"
       - "go.sum"
       - ".github/workflows/mimir-conformance.yml"

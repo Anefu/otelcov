@@ -5,11 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 
-	"github.com/Anefu/otelcov/internal/collector"
-	"github.com/Anefu/otelcov/internal/graph"
-	"github.com/Anefu/otelcov/internal/lineage"
-	"github.com/Anefu/otelcov/internal/pluginwire"
-	"github.com/Anefu/otelcov/internal/unit"
+	"github.com/Anefu/otelcov/internal/kit/collector"
+	"github.com/Anefu/otelcov/internal/kit/graph"
+	"github.com/Anefu/otelcov/internal/kit/lineage"
+	"github.com/Anefu/otelcov/internal/kit/pluginwire"
+	"github.com/Anefu/otelcov/internal/kit/unit"
 	"github.com/Anefu/otelcov/pkg/plugin"
 	"github.com/Anefu/otelcov/pkg/plugin/pluginv1"
 )

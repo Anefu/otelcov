@@ -11,9 +11,11 @@ import (
 
 	"github.com/Anefu/otelcov/internal/alerting"
 	"github.com/Anefu/otelcov/internal/flowgraph"
-	"github.com/Anefu/otelcov/internal/graph"
-	"github.com/Anefu/otelcov/internal/kube"
-	"github.com/Anefu/otelcov/internal/lineage"
+	"github.com/Anefu/otelcov/internal/kit/graph"
+	"github.com/Anefu/otelcov/internal/kit/kube"
+	"github.com/Anefu/otelcov/internal/kit/lineage"
+	"github.com/Anefu/otelcov/internal/kit/unit"
+	"github.com/Anefu/otelcov/internal/kit/version"
 	"github.com/Anefu/otelcov/internal/nodes/alerts"
 	"github.com/Anefu/otelcov/internal/nodes/mimir"
 	"github.com/Anefu/otelcov/internal/nodes/route"
@@ -25,8 +27,6 @@ import (
 	"github.com/Anefu/otelcov/internal/requirements"
 	"github.com/Anefu/otelcov/internal/rulefile"
 	"github.com/Anefu/otelcov/internal/topology"
-	"github.com/Anefu/otelcov/internal/unit"
-	"github.com/Anefu/otelcov/internal/version"
 )
 
 // Result is the outcome of a run.

@@ -21,10 +21,12 @@ jobs:
       - name: Check formatting
         run: test -z "$(gofmt -l $(git ls-files '*.go'))"
 
-      - name: Check go.mod and go.sum are tidy
+      - name: Check every module is tidy
         run: |
-          go mod tidy
-          git diff --exit-code go.mod go.sum
+          for m in pkg/plugin internal/kit internal/plugins/otelcolcontrib cmd/otelcov-plugin-otelcol-contrib-0.134 cmd/otelcov-plugin-otelcol-contrib-0.139 .; do
+            (cd "$m" && GOWORK=off go mod tidy)
+          done
+          git diff --exit-code $(git ls-files '*go.mod' '*go.sum')
 
       - name: Check the generated plugin protocol code is current
         run: |
@@ -34,6 +36,17 @@ jobs:
           PATH=/tmp/protoc/bin:$PATH ./proto/generate.sh
           git diff --exit-code pkg/plugin/pluginv1
 
+      # The workspace (go.work): the core, the kit, the plugin protocol, and
+      # the plugin code at collector-contrib 0.139.
       - run: go vet ./...
       # Tests that run scenarios build the stage plugins first (internal/plugintest).
       - run: go test ./...
+      # The plugin code and the kit again, at collector-contrib 0.134, as the
+      # 0.134 build links them (decision 76).
+      - name: Test the plugin at collector-contrib 0.134
+        working-directory: cmd/otelcov-plugin-otelcol-contrib-0.134
+        env:
+          GOWORK: "off"
+        run: |
+          go vet ./... github.com/Anefu/otelcov/internal/plugins/otelcolcontrib/... github.com/Anefu/otelcov/internal/kit/...
+          go test github.com/Anefu/otelcov/internal/plugins/otelcolcontrib/... github.com/Anefu/otelcov/internal/kit/...

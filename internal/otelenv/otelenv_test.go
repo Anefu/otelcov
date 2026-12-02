@@ -6,7 +6,7 @@ import (
 
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/Anefu/otelcov/internal/kube"
+	"github.com/Anefu/otelcov/internal/kit/kube"
 )
 
 func TestParse(t *testing.T) {

@@ -13,8 +13,9 @@ import (
 	"github.com/prometheus/prometheus/promql/parser"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/Anefu/otelcov/internal/kube"
-	"github.com/Anefu/otelcov/internal/lineage"
+	"github.com/Anefu/otelcov/internal/kit/kube"
+	"github.com/Anefu/otelcov/internal/kit/lineage"
+	"github.com/Anefu/otelcov/internal/kit/version"
 	"github.com/Anefu/otelcov/internal/nodes/alerts"
 	"github.com/Anefu/otelcov/internal/nodes/mimir"
 	"github.com/Anefu/otelcov/internal/nodes/route"
@@ -23,7 +24,6 @@ import (
 	"github.com/Anefu/otelcov/internal/promqlx"
 	"github.com/Anefu/otelcov/internal/requirements"
 	"github.com/Anefu/otelcov/internal/topology"
-	"github.com/Anefu/otelcov/internal/version"
 )
 
 // Statuses. An answer is only as good as the stages it depends on

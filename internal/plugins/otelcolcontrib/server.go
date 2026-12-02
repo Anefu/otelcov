@@ -1,7 +1,9 @@
 // Package otelcolcontrib is the stage plugin for the otelcol-contrib
-// collector distribution at the collector-contrib version otelcov's go.mod
-// pins (decisions 66 to 68). It runs in its own process
-// (cmd/otelcov-plugin-otelcol-contrib) and models the distribution's
+// collector distribution (decisions 66 to 68, 76). It's its own Go module,
+// built once per collector-contrib version by a build module that pins that
+// version (cmd/otelcov-plugin-otelcol-contrib-0.134 and -0.139); its go.mod
+// states the lowest versions it builds with. Each build runs in its own
+// process and models the distribution's
 // processors: the real collector-contrib code where otelcov runs it,
 // otelcov's own model of k8sattributes (held to upstream's tests),
 // resourcedetection's recorded results, and batch and memory_limiter as
@@ -21,32 +23,31 @@ import (
 	"go.opentelemetry.io/collector/featuregate"
 	corev1 "k8s.io/api/core/v1"
 
-	"github.com/Anefu/otelcov/internal/collector"
-	"github.com/Anefu/otelcov/internal/graph"
-	"github.com/Anefu/otelcov/internal/kube"
-	"github.com/Anefu/otelcov/internal/lineage"
-	"github.com/Anefu/otelcov/internal/nodes/k8sattributes"
-	"github.com/Anefu/otelcov/internal/nodes/realproc"
-	"github.com/Anefu/otelcov/internal/nodes/remotewrite"
-	"github.com/Anefu/otelcov/internal/nodes/resourcedetection"
-	"github.com/Anefu/otelcov/internal/pluginwire"
-	"github.com/Anefu/otelcov/internal/version"
+	"github.com/Anefu/otelcov/internal/kit/collector"
+	"github.com/Anefu/otelcov/internal/kit/graph"
+	"github.com/Anefu/otelcov/internal/kit/kube"
+	"github.com/Anefu/otelcov/internal/kit/lineage"
+	"github.com/Anefu/otelcov/internal/kit/nodes/resourcedetection"
+	"github.com/Anefu/otelcov/internal/kit/pluginwire"
+	"github.com/Anefu/otelcov/internal/kit/version"
+	"github.com/Anefu/otelcov/internal/plugins/otelcolcontrib/k8sattributes"
+	"github.com/Anefu/otelcov/internal/plugins/otelcolcontrib/realproc"
+	"github.com/Anefu/otelcov/internal/plugins/otelcolcontrib/remotewrite"
 	"github.com/Anefu/otelcov/pkg/plugin/pluginv1"
 )
 
 // Distribution is the collector distribution this plugin models.
 const Distribution = "otelcol-contrib"
 
-// The deployed versions this plugin has been reviewed against (decision 66:
-// changelogs and code of every modeled component from 0.134 to 0.139).
-const (
-	ReviewedMin = "0.134"
-	ReviewedMax = "0.139"
-)
+// Range is the deployed collector versions a build was reviewed against
+// (decisions 66, 76), minor versions like "0.134".
+type Range struct{ Min, Max string }
 
 // Server implements the stage plugin protocol.
 type Server struct {
 	pluginv1.UnimplementedStagePluginServer
+
+	reviewed Range
 
 	mu     sync.Mutex
 	inited bool
@@ -62,9 +63,10 @@ type inputs struct {
 	resourceDetection map[string]map[string]resourcedetection.Recorded
 }
 
-// New returns a server with no stages.
-func New() *Server {
-	return &Server{ids: lineage.NewIDs("c"), stages: map[string]graph.MetricsNode{}}
+// New returns a server with no stages, for a build reviewed for the
+// deployed versions in reviewed.
+func New(reviewed Range) *Server {
+	return &Server{reviewed: reviewed, ids: lineage.NewIDs("c"), stages: map[string]graph.MetricsNode{}}
 }
 
 func (s *Server) Describe(context.Context, *pluginv1.DescribeRequest) (*pluginv1.DescribeResponse, error) {
@@ -72,7 +74,7 @@ func (s *Server) Describe(context.Context, *pluginv1.DescribeRequest) (*pluginv1
 	resp := &pluginv1.DescribeResponse{
 		Distribution: Distribution,
 		Version:      strings.TrimPrefix(contrib, "v"),
-		Reviewed:     &pluginv1.VersionRange{Min: ReviewedMin, Max: ReviewedMax},
+		Reviewed:     &pluginv1.VersionRange{Min: s.reviewed.Min, Max: s.reviewed.Max},
 		Modules:      map[string]string{"collector-contrib": contrib, "pdata": version.Module(version.PdataModule)},
 	}
 	for _, t := range realproc.Types() {
