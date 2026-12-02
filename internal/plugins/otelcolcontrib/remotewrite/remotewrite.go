@@ -261,12 +261,24 @@ func (n *Node) receive(w http.ResponseWriter, r *http.Request) {
 		}
 		b := labels.NewScratchBuilder(0)
 		for _, ts := range req.Timeseries {
-			lset, err := ts.ToLabels(&b, req.Symbols)
-			if err != nil {
-				fail(err)
+			// The labels are pairs of references into the symbols. Decoded
+			// here, since ToLabels' signature differs between the Prometheus
+			// versions collector-contrib 0.134 and 0.139 use.
+			b.Reset()
+			refs := ts.LabelsRefs
+			if len(refs)%2 != 0 {
+				fail(fmt.Errorf("remote write 2: odd number of label references"))
 				return
 			}
-			s := sentSeries{lset: lset}
+			for i := 0; i < len(refs); i += 2 {
+				if int(refs[i]) >= len(req.Symbols) || int(refs[i+1]) >= len(req.Symbols) {
+					fail(fmt.Errorf("remote write 2: label reference out of the symbols"))
+					return
+				}
+				b.Add(req.Symbols[refs[i]], req.Symbols[refs[i+1]])
+			}
+			b.Sort()
+			s := sentSeries{lset: b.Labels()}
 			for _, smp := range ts.Samples {
 				s.samples = append(s.samples, unit.Sample{T: time.UnixMilli(smp.Timestamp), V: smp.Value})
 			}
