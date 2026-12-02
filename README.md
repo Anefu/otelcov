@@ -40,13 +40,15 @@ apps → collectors (agent, gateway) → backends (Mimir, Loki) → recording ru
 
 otelcov runs *scenarios*: a snapshot (the recordings, one per tapped collector instance, and what was running when they were made), the config under test (pods, and a topology file naming the collector, Mimir, rules and Alertmanager configs and how they connect) and coverage requirements.
 
-The collectors' processors are modeled by a stage plugin, a separate binary for the collector distribution and version (`otelcov-plugin-otelcol-contrib`, built against collector-contrib 0.139 and reviewed for collectors 0.134 to 0.139). otelcov looks for plugins next to its own binary, so build both into one directory:
+The collectors' processors, and a `prometheusremotewrite` exporter, are modeled by stage plugins: separate binaries for a collector distribution and version range, each built against the collector-contrib release it models (`otelcov-plugin-otelcol-contrib-0.134` for collectors 0.134 to 0.136, `-0.139` for 0.137 to 0.139). otelcov looks for plugins next to its own binary, so build them into one directory. The 0.134 build is its own Go module, built outside the workspace so nothing raises its dependencies:
 
 ```console
 $ go build -o bin/ ./cmd/...
+$ (cd cmd/otelcov-plugin-otelcol-contrib-0.134 && GOWORK=off go build -o ../../bin/ .)
 $ bin/otelcov version
 otelcov v0.0.0-…
-plugin otelcov-plugin-otelcol-contrib: models otelcol-contrib 0.139.0, reviewed for 0.134–0.139 (collector-contrib v0.139.0, pdata v1.45.0)
+plugin otelcov-plugin-otelcol-contrib-0.134: models otelcol-contrib 0.134.0, reviewed for 0.134–0.136 (collector-contrib v0.134.0, pdata v1.40.0)
+plugin otelcov-plugin-otelcol-contrib-0.139: models otelcol-contrib 0.139.0, reviewed for 0.137–0.139 (collector-contrib v0.139.0, pdata v1.45.0)
 ```
 
 ```console

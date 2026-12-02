@@ -63,7 +63,13 @@ func TestVersionCommand(t *testing.T) {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
 	got := out.String()
-	if !strings.HasPrefix(got, "otelcov ") || !strings.Contains(got, "plugin otelcov-plugin-otelcol-contrib: models otelcol-contrib 0.139.0, reviewed for 0.134–0.139 (collector-contrib v0.139.0, pdata v1.45.") {
-		t.Errorf("version output:\n%s", got)
+	// One plugin build per collector-contrib version (decision 76).
+	for _, want := range []string{
+		"plugin otelcov-plugin-otelcol-contrib-0.134: models otelcol-contrib 0.134.0, reviewed for 0.134–0.136 (collector-contrib v0.134.0, pdata v1.40.",
+		"plugin otelcov-plugin-otelcol-contrib-0.139: models otelcol-contrib 0.139.0, reviewed for 0.137–0.139 (collector-contrib v0.139.0, pdata v1.45.",
+	} {
+		if !strings.HasPrefix(got, "otelcov ") || !strings.Contains(got, want) {
+			t.Errorf("version output lacks %q:\n%s", want, got)
+		}
 	}
 }
