@@ -16,13 +16,15 @@ Proposed; the boundaries follow the changes that alter which series reach a back
 
 | Build | Deployed versions | Go to build it | Status |
 |---|---|---|---|
-| 0.131 | 0.130 – 0.133 | 1.24 | in progress |
+| 0.131 | 0.130 – 0.133 | 1.24 | built |
 | 0.134 | 0.134 – 0.136 | 1.24 | built |
 | 0.139 | 0.137 – 0.140 | 1.24 | built (range ends at 0.139 today) |
 | 0.145 | 0.141 – 0.145 | 1.24 | planned |
 | 0.152 | 0.146 – 0.152 | 1.25 | planned |
 | 0.160 | 0.153 – 0.160 | 1.26 | planned |
 | 0.165 | 0.161 – 0.166 | 1.26 | planned |
+
+Every golden report is the same with the fixtures' collectors at each built version (`TestGoldenReportsAtEveryBuild` in internal/scenario): the fixtures use none of the changes between the builds.
 
 Each build is the top of its range, except 0.131 (the version the owner runs) and 0.165 (the version they upgrade to), which are built exactly. A build at the top of its range accepts every setting the lower versions accept. A build below the top (0.131, 0.139 and 0.165) rejects settings added later in its range, and that collector's processor becomes unsupported, as for any config the build can't load.
 
