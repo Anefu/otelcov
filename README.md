@@ -54,13 +54,14 @@ v0 releases are previews: formats can change in any of them, and the release not
 
 otelcov runs *scenarios*: a snapshot (the recordings, one per tapped collector instance, and what was running when they were made), the config under test (pods, and a topology file naming the collector, Mimir, rules and Alertmanager configs and how they connect) and coverage requirements.
 
-The collectors' processors, and a `prometheusremotewrite` exporter, are modeled by stage plugins: separate binaries for a collector distribution and version range, each built against the collector-contrib release it models (`otelcov-plugin-otelcol-contrib-0.134` for collectors 0.134 to 0.136, `-0.139` for 0.137 to 0.139). otelcov looks for plugins next to its own binary, so build them into one directory. The 0.134 build is its own Go module, built outside the workspace so nothing raises its dependencies:
+The collectors' processors, and a `prometheusremotewrite` exporter, are modeled by stage plugins: separate binaries for a collector distribution and version range, each built against the collector-contrib release it models (`otelcov-plugin-otelcol-contrib-0.131` for collectors 0.130 to 0.133, `-0.134` for 0.134 to 0.136, `-0.139` for 0.137 to 0.139; [docs/collector-versions.md](docs/collector-versions.md) has the plan up to 0.166). otelcov looks for plugins next to its own binary, so build them into one directory. The builds other than 0.139 are their own Go modules, built outside the workspace so nothing raises their dependencies:
 
 ```console
 $ go build -o bin/ ./cmd/...
-$ (cd cmd/otelcov-plugin-otelcol-contrib-0.134 && GOWORK=off go build -o ../../bin/ .)
+$ for m in $(dev/plugin-builds.sh alone); do (cd $m && GOWORK=off go build -o ../../bin/ .); done
 $ bin/otelcov version
 otelcov v0.0.0-…
+plugin otelcov-plugin-otelcol-contrib-0.131: models otelcol-contrib 0.131.0, reviewed for 0.130–0.133 (collector-contrib v0.131.0, pdata v1.37.0)
 plugin otelcov-plugin-otelcol-contrib-0.134: models otelcol-contrib 0.134.0, reviewed for 0.134–0.136 (collector-contrib v0.134.0, pdata v1.40.0)
 plugin otelcov-plugin-otelcol-contrib-0.139: models otelcol-contrib 0.139.0, reviewed for 0.137–0.139 (collector-contrib v0.139.0, pdata v1.45.0)
 ```

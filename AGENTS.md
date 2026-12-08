@@ -49,7 +49,7 @@ As far as we could find, no existing tool follows one workload's signal across c
   - **The motivating bug, for real**: the apps what-if that drops `OTEL_RESOURCE_ATTRIBUTES` from vllm-embed (the pod with a sidecar), deployed and captured. otelcov: vllm-embed not covered, broken at the recording rule, root cause `agent/k8sattributes` (2 containers, and neither `container.id` nor `k8s.container.name` on the resource); vllm-chat still covered. The real stack: vllm-embed's series reach Mimir without `k8s_container_name`, no rule output, no alert. compare agreed for both pods, before (01) and after (04). So the real k8sattributes (collector 0.135.0 at the time) behaves as otelcov's custom node says.
   - Earlier, in a local rehearsal with the real binaries, otelcov's predicted series labels matched Mimir 3.2.3's exactly, `target_info` included.
 - The `testdata/` fixtures pass the real tools: `promtool` 3.5.0 (`check rules`, and the thin slice's rule unit test), `amtool` 0.28.1 (`check-config`, both routes) and `otelcol-contrib validate` 0.134.1 (checked before the move to 0.139, decision 66).
-- **Two plugin builds** (decisions 66, 76): collectors 0.134 to 0.136 are modeled by the otelcol-contrib plugin built from collector-contrib 0.134, and 0.137 to 0.139 by the one built from 0.139; the core links neither. See Collector versions under Gotchas for what changes from 0.140. Every test of the plugin code passes at both versions, and every golden report is the same with 0.134.1 collectors on the 0.134 build as it was on 0.139.
+- **Plugin builds** (decisions 66, 76, 80): collectors 0.130 to 0.133 are modeled by the otelcol-contrib plugin built from collector-contrib 0.131 (in progress), 0.134 to 0.136 by the one built from 0.134, and 0.137 to 0.139 by the one built from 0.139; the core links none of them. [docs/collector-versions.md](docs/collector-versions.md) plans the builds up to 0.166. Every test of the plugin code passes at both versions, and every golden report is the same with 0.134.1 collectors on the 0.134 build as it was on 0.139.
 
 ## Scope of the first release
 
@@ -660,19 +660,19 @@ Chosen while building the report page (decision 49):
 
 ### Building offline (dev workspace)
 
-`vendor/` is never committed to source branches. The `vendor` workflow runs on every push that touches Go files or `go.mod`, tidies every module, and publishes every `go.mod` and `go.sum`, `go.work.sum`, the workspace's `vendor/` and the 0.134 plugin build's own `vendor/` on `deps/<branch>`.
+`vendor/` is never committed to source branches. The `vendor` workflow runs on every push that touches Go files or `go.mod`, tidies every module, and publishes every `go.mod` and `go.sum`, `go.work.sum`, the workspace's `vendor/` and the own `vendor/` of each plugin build outside the workspace (`dev/plugin-builds.sh alone`) on `deps/<branch>`. It publishes before building, so a build that doesn't compile yet still gets its dependencies for offline work.
 
 ```sh
 git fetch origin '+refs/heads/deps/main:refs/remotes/origin/deps/main'
 git checkout origin/deps/main -- $(git ls-tree -r --name-only origin/deps/main | grep -E '(^|/)go\.(mod|sum)$|^go\.work\.sum$') && git reset -q .
-git archive origin/deps/main vendor cmd/otelcov-plugin-otelcol-contrib-0.134/vendor | tar -x
-# Every workspace module (./... alone is only the core); tests that run scenarios build both plugins
+git archive origin/deps/main vendor $(dev/plugin-builds.sh alone | sed 's#$#/vendor#') | tar -x
+# Every workspace module (./... alone is only the core); tests that run scenarios build every plugin
 GOFLAGS=-mod=vendor go test ./... ./internal/kit/... ./internal/plugins/otelcolcontrib/... ./pkg/plugin/... ./cmd/otelcov-plugin-otelcol-contrib-0.139/...
 ```
 
 - To use a new dependency: add it to the module's `go.mod` and its pins (`internal/deps/tools.go` for the core, `internal/plugins/otelcolcontrib/deps.go` for the plugin), push, wait for the workflow, fetch again, then commit the `go.mod`/`go.sum` files from the deps branch (they're verified by CI).
-- **Vendored copies of local modules go stale**: the 0.134 build vendors the kit, the protocol and the plugin code as copies, so after editing them, refresh its `vendor/` from the next deps branch (or copy the edited files into `cmd/otelcov-plugin-otelcol-contrib-0.134/vendor/github.com/Anefu/otelcov/...`) before building it. The workspace reads its own modules from disk.
-- **The plugin code at 0.134**: CI runs `go test github.com/Anefu/otelcov/internal/plugins/otelcolcontrib/... github.com/Anefu/otelcov/internal/kit/...` in `cmd/otelcov-plugin-otelcol-contrib-0.134` with `GOWORK=off`. Offline that runs nothing, since vendored copies have no tests: copy the module to a scratch directory, copy the kit's, protocol's and plugin code's files (tests and testdata included) over their vendored copies, add `github.com/Anefu/otelcov/internal/kit/nodes/nodetest` to the kit's packages in `vendor/modules.txt`, and run it there.
+- **Vendored copies of local modules go stale**: the builds outside the workspace vendor the kit, the protocol and the plugin code as copies, so after editing them, refresh their `vendor/` from the next deps branch (or copy the edited files into `cmd/<build>/vendor/github.com/Anefu/otelcov/...`) before building them. The workspace reads its own modules from disk.
+- **The plugin code at each build outside the workspace**: CI runs `go test github.com/Anefu/otelcov/internal/plugins/otelcolcontrib/... github.com/Anefu/otelcov/internal/kit/...` in each such build's directory with `GOWORK=off` (one matrix job per build). Offline that runs nothing, since vendored copies have no tests: copy the module to a scratch directory, copy the kit's, protocol's and plugin code's files (tests and testdata included) over their vendored copies, add `github.com/Anefu/otelcov/internal/kit/nodes/nodetest` to the kit's packages in `vendor/modules.txt`, and run it there.
 - **Never `go work sync`**: it writes the workspace's versions into every module's `go.mod`, raising the plugin code's lowest versions to 0.139.
 - With normal network access (e.g. on a laptop or in CI), plain `go test ./...` works; vendoring isn't needed.
 
@@ -698,7 +698,7 @@ Binaries built at a tag report it (`otelcov version`; Go stamps the version from
 # The CLI and the stage plugins into one directory (otelcov finds plugins next to itself;
 # `go run` doesn't put them there, so every processor would come out unverified)
 GOFLAGS=-mod=vendor go build -o bin/ ./cmd/...
-(cd cmd/otelcov-plugin-otelcol-contrib-0.134 && GOWORK=off GOFLAGS=-mod=vendor go build -o ../../bin/ .)
+for m in $(dev/plugin-builds.sh alone); do (cd $m && GOWORK=off GOFLAGS=-mod=vendor go build -o ../../bin/ .); done
 bin/otelcov scenario testdata/thin-slice/scenarios/*.yaml
 bin/otelcov scenario testdata/agent-gateway/scenarios/*.yaml
 
@@ -739,15 +739,16 @@ otelcol-contrib validate --config=collector/collector.yaml
 AGENTS.md                 this file
 README.md                 human-facing overview
 LICENSE                   Apache-2.0
-go.work                   the modules developed together (decision 76): all below but the 0.134 plugin build
+go.work                   the modules developed together (decision 76): all below but the plugin builds other than 0.139
 go.mod, go.sum            module github.com/Anefu/otelcov: the core (links no collector code)
 cmd/otelcov               the CLI
 cmd/otelcov-plugin-otelcol-contrib-0.139  module: the otelcol-contrib plugin built from collector-contrib 0.139 (collectors 0.137–0.139)
 cmd/otelcov-plugin-otelcol-contrib-0.134  module, outside go.work: the same plugin built from collector-contrib 0.134 (collectors 0.134–0.136)
+cmd/otelcov-plugin-otelcol-contrib-0.131  module, outside go.work: built from collector-contrib 0.131 (collectors 0.130–0.133)
 proto/                    the stage plugin protocol (protobuf) and generate.sh
 pkg/plugin                module: plugin handshake, Serve and Start (hashicorp/go-plugin); pluginv1 is the generated protocol code
 internal/deps/tools.go    the core's packages pinned for vendoring (build tag `tools`)
-internal/kit              module: code the core and the plugins share, at collector-contrib 0.134's versions
+internal/kit              module: code the core and the plugins share, at the lowest plugin build's versions (collector-contrib 0.131's)
 internal/kit/lineage      signal IDs, events, the run's log, stage fidelity and crossings
 internal/kit/unit         items, metric groups and Prometheus-shaped series items over pdata
 internal/kit/graph        node interfaces, runner, PassThrough, Unsupported
@@ -778,8 +779,9 @@ docs/evidence.md          the evidence format
 internal/pluginhost       the core's side of plugins: finding them, picking one per collector, stages over gRPC
 internal/plugintest       builds the plugin modules for tests that run scenarios
 internal/nodes/...        the core's nodes: source, sdk-env, the Mimir model, rules, alerts, routes
-.github/workflows/ci.yml      gofmt, tidy (every module), vet, tests (the workspace, and the plugin at 0.134), protocol code
-.github/workflows/vendor.yml  vendors dependencies onto deps/<branch>: the workspace, and the 0.134 build
+.github/workflows/ci.yml      gofmt, tidy (every module), vet, tests (the workspace, and the plugin code at each build outside it), protocol code
+.github/workflows/vendor.yml  vendors dependencies onto deps/<branch>: the workspace, and each build outside it
+dev/plugin-builds.sh      lists the plugin builds: all, the one in the workspace, the ones outside it
 .github/workflows/mimir-conformance.yml  the Mimir model against real Mimir 3.0.0 and 3.2.6, nightly and on model changes
 .github/workflows/release.yml  release archives, provenance and the GitHub release on v* tags; dry runs when the tooling changes
 dev/release/              build.sh (archives, checksums, checks) and notices (third-party licences of what the binaries link)

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Builds otelcov's release archives (decision 79): the CLI and both
-# otelcol-contrib plugin builds, per platform, with LICENSE, README.md and
+# Builds otelcov's release archives (decision 79): the CLI and every
+# otelcol-contrib plugin build (dev/plugin-builds.sh), per platform, with LICENSE, README.md and
 # the third-party notices, plus a checksums file.
 #
 #   dev/release/build.sh <version> <out dir>
@@ -21,20 +21,24 @@ case "$out/" in
 	;;
 esac
 platforms="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64"
-plugin0134=cmd/otelcov-plugin-otelcol-contrib-0.134
+# The plugin build in the workspace is built with the CLI; the others on
+# their own, so nothing raises their dependencies (decision 76).
+work=$(dev/plugin-builds.sh workspace | sed 's#^#./#')
+alone=$(dev/plugin-builds.sh alone)
 export CGO_ENABLED=0 GOFLAGS=-mod=readonly
 
 go run ./dev/release/notices -o "$out/THIRD_PARTY_NOTICES.txt" -platforms "${platforms// /,}" \
-	./cmd/otelcov ./cmd/otelcov-plugin-otelcol-contrib-0.139 -alone ./$plugin0134
+	./cmd/otelcov $work -alone $(echo "$alone" | sed 's#^#./#')
 
 for p in $platforms; do
 	os=${p%/*} arch=${p#*/}
 	name="otelcov_${version}_${os}_${arch}"
 	dir="$out/$name"
 	mkdir -p "$dir"
-	GOOS=$os GOARCH=$arch go build -trimpath -o "$dir/" ./cmd/otelcov ./cmd/otelcov-plugin-otelcol-contrib-0.139
-	# Outside the workspace, so nothing raises its dependencies (decision 76).
-	(cd $plugin0134 && GOOS=$os GOARCH=$arch GOWORK=off go build -trimpath -o "$dir/" .)
+	GOOS=$os GOARCH=$arch go build -trimpath -o "$dir/" ./cmd/otelcov $work
+	for m in $alone; do
+		(cd "$m" && GOOS=$os GOARCH=$arch GOWORK=off go build -trimpath -o "$dir/" .)
+	done
 	cp LICENSE README.md "$out/THIRD_PARTY_NOTICES.txt" "$dir/"
 	tar -C "$out" -czf "$out/$name.tar.gz" "$name"
 	rm -r "$dir"
@@ -47,8 +51,8 @@ if [ -n "$(git status --porcelain)" ]; then
 	exit 1
 fi
 
-# The binaries for this machine: the CLI reports the version, finds both
-# plugins next to it, and runs a scenario.
+# The binaries for this machine: the CLI reports the version, finds every
+# plugin next to it, and runs a scenario.
 host="otelcov_${version}_$(go env GOOS)_$(go env GOARCH)"
 check=$(mktemp -d)
 tar -C "$check" -xzf "$out/$host.tar.gz"
@@ -68,7 +72,8 @@ fi
 case "$version" in
 v*) [[ "$got" == "otelcov $version"$'\n'* ]] || { echo "the CLI doesn't report $version" >&2; exit 1; } ;;
 esac
-for want in "otelcov-plugin-otelcol-contrib-0.134: models otelcol-contrib 0.134.0" "otelcov-plugin-otelcol-contrib-0.139: models otelcol-contrib 0.139.0"; do
+for m in $(dev/plugin-builds.sh); do
+	want="${m#cmd/}: models otelcol-contrib ${m##*-}.0"
 	[[ "$got" == *"$want"* ]] || { echo "plugin missing: $want" >&2; exit 1; }
 done
 ls -l "$out"

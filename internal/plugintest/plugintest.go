@@ -23,6 +23,7 @@ type Plugin struct {
 
 // Plugins are the stage plugin commands in this repository.
 var Plugins = []Plugin{
+	{Name: "otelcov-plugin-otelcol-contrib-0.131", Alone: true},
 	{Name: "otelcov-plugin-otelcol-contrib-0.134", Alone: true},
 	{Name: "otelcov-plugin-otelcol-contrib-0.139"},
 }

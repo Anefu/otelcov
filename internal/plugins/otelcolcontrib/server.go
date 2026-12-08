@@ -1,8 +1,9 @@
 // Package otelcolcontrib is the stage plugin for the otelcol-contrib
-// collector distribution (decisions 66 to 68, 76). It's its own Go module,
-// built once per collector-contrib version by a build module that pins that
-// version (cmd/otelcov-plugin-otelcol-contrib-0.134 and -0.139); its go.mod
-// states the lowest versions it builds with. Each build runs in its own
+// collector distribution (decisions 66 to 68, 76, 80). It's its own Go
+// module, built once per collector-contrib version by a build module that
+// pins that version (cmd/otelcov-plugin-otelcol-contrib-<version>, listed by
+// dev/plugin-builds.sh); its go.mod states the lowest versions it builds
+// with. Each build runs in its own
 // process and models the distribution's
 // processors: the real collector-contrib code where otelcov runs it,
 // otelcov's own model of k8sattributes (held to upstream's tests),

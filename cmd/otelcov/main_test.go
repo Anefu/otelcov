@@ -66,6 +66,7 @@ func TestVersionCommand(t *testing.T) {
 	got := out.String()
 	// One plugin build per collector-contrib version (decision 76).
 	for _, want := range []string{
+		"plugin otelcov-plugin-otelcol-contrib-0.131: models otelcol-contrib 0.131.0, reviewed for 0.130–0.133 (collector-contrib v0.131.0, pdata v1.37.",
 		"plugin otelcov-plugin-otelcol-contrib-0.134: models otelcol-contrib 0.134.0, reviewed for 0.134–0.136 (collector-contrib v0.134.0, pdata v1.40.",
 		"plugin otelcov-plugin-otelcol-contrib-0.139: models otelcol-contrib 0.139.0, reviewed for 0.137–0.139 (collector-contrib v0.139.0, pdata v1.45.",
 	} {

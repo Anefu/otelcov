@@ -23,7 +23,7 @@ jobs:
 
       - name: Check every module is tidy
         run: |
-          for m in pkg/plugin internal/kit internal/plugins/otelcolcontrib cmd/otelcov-plugin-otelcol-contrib-0.134 cmd/otelcov-plugin-otelcol-contrib-0.139 .; do
+          for m in pkg/plugin internal/kit internal/plugins/otelcolcontrib $(dev/plugin-builds.sh) .; do
             (cd "$m" && GOWORK=off go mod tidy)
           done
           # A module's go.sum that isn't committed shows up as untracked.
@@ -43,10 +43,37 @@ jobs:
       - run: go vet ./... ./internal/kit/... ./internal/plugins/otelcolcontrib/... ./pkg/plugin/... ./cmd/otelcov-plugin-otelcol-contrib-0.139/...
       # Tests that run scenarios build the stage plugins first (internal/plugintest).
       - run: go test ./... ./internal/kit/... ./internal/plugins/otelcolcontrib/... ./pkg/plugin/... ./cmd/otelcov-plugin-otelcol-contrib-0.139/...
-      # The plugin code and the kit again, at collector-contrib 0.134, as the
-      # 0.134 build links them (decision 76).
-      - name: Test the plugin at collector-contrib 0.134
-        working-directory: cmd/otelcov-plugin-otelcol-contrib-0.134
+
+  # The plugin builds outside the workspace (dev/plugin-builds.sh alone).
+  builds:
+    runs-on: ubuntu-latest
+    outputs:
+      alone: ${{ steps.list.outputs.alone }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: list
+        run: echo "alone=$(dev/plugin-builds.sh json-alone)" >> "$GITHUB_OUTPUT"
+
+  # The plugin code and the kit again, at each of those builds' collector-
+  # contrib version, as the build links them (decisions 76, 80).
+  test-build:
+    needs: builds
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        build: ${{ fromJSON(needs.builds.outputs.alone) }}
+    name: test ${{ matrix.build }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ matrix.build }}/go.mod
+          cache-dependency-path: ${{ matrix.build }}/go.sum
+
+      - name: Vet and test the plugin code at this build's versions
+        working-directory: ${{ matrix.build }}
         env:
           GOWORK: "off"
         run: |

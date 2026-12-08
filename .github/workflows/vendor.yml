@@ -13,9 +13,11 @@ on:
   push:
     branches-ignore: ["deps/**"]
     paths:
-      - "go.mod"
-      - "go.sum"
+      - "**go.mod"
+      - "**go.sum"
+      - "go.work"
       - "**.go"
+      - "dev/plugin-builds.sh"
       - ".github/workflows/vendor.yml"
   workflow_dispatch:
 
@@ -38,19 +40,18 @@ jobs:
           cache: false
 
       # Every module on its own (tidy ignores go.work), then one vendor
-      # directory for the workspace and one for the 0.134 plugin build, which
-      # is built outside the workspace (decision 76). Never `go work sync`:
-      # it would raise the plugin code's lowest versions to the workspace's.
+      # directory for the workspace and one for each plugin build outside it
+      # (decisions 76, 80; dev/plugin-builds.sh). Never `go work sync`: it
+      # would raise the plugin code's lowest versions to the workspace's.
       - name: Resolve and vendor
         run: |
-          for m in pkg/plugin internal/kit internal/plugins/otelcolcontrib cmd/otelcov-plugin-otelcol-contrib-0.134 cmd/otelcov-plugin-otelcol-contrib-0.139 .; do
+          for m in pkg/plugin internal/kit internal/plugins/otelcolcontrib $(dev/plugin-builds.sh) .; do
             (cd "$m" && GOWORK=off go mod tidy && GOWORK=off go mod verify)
           done
           go work vendor
-          (cd cmd/otelcov-plugin-otelcol-contrib-0.134 && GOWORK=off go mod vendor)
-          # -tags tools also builds the dependency pins, proving every pinned package was vendored.
-          go build -mod=vendor -tags tools ./... ./internal/kit/... ./internal/plugins/otelcolcontrib/... ./pkg/plugin/... ./cmd/otelcov-plugin-otelcol-contrib-0.139/...
-          (cd cmd/otelcov-plugin-otelcol-contrib-0.134 && GOWORK=off go build -mod=vendor ./...)
+          for m in $(dev/plugin-builds.sh alone); do
+            (cd "$m" && GOWORK=off go mod vendor)
+          done
 
       - name: Push deps branch
         env:
@@ -59,6 +60,16 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -B "deps/${SOURCE_BRANCH}"
-          git add -f go.work.sum vendor cmd/otelcov-plugin-otelcol-contrib-0.134/vendor $(find . -path ./.git -prune -o -path '*/vendor' -prune -o \( -name go.mod -o -name go.sum \) -print)
+          git add -f go.work.sum vendor $(dev/plugin-builds.sh alone | sed 's#$#/vendor#') $(find . -path ./.git -prune -o -path '*/vendor' -prune -o \( -name go.mod -o -name go.sum \) -print)
           git commit -q -m "Vendor dependencies for ${GITHUB_SHA}"
           git push -f origin "deps/${SOURCE_BRANCH}"
+
+      # After the push, so a build that doesn't compile yet still gets its
+      # dependencies vendored for offline work.
+      - name: Build from the vendor directories
+        run: |
+          # -tags tools also builds the dependency pins, proving every pinned package was vendored.
+          go build -mod=vendor -tags tools ./... ./internal/kit/... ./internal/plugins/otelcolcontrib/... ./pkg/plugin/... $(dev/plugin-builds.sh workspace | sed 's#^#./#; s#$#/...#')
+          for m in $(dev/plugin-builds.sh alone); do
+            (cd "$m" && GOWORK=off go build -mod=vendor ./...)
+          done

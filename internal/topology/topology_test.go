@@ -341,11 +341,11 @@ func TestRunWithoutPlugin(t *testing.T) {
 		why  string
 	}{
 		"outside the reviewed range": {[3]string{"topology.yaml", ours, "distribution: otelcol-contrib, version: 0.140.0, tap"},
-			"no plugin was reviewed for otelcol-contrib 0.140.0; installed: otelcol-contrib 0.134.0 (reviewed for 0.134–0.136), otelcol-contrib 0.139.0 (reviewed for 0.137–0.139)"},
+			"no plugin was reviewed for otelcol-contrib 0.140.0; installed: otelcol-contrib 0.131.0 (reviewed for 0.130–0.133), otelcol-contrib 0.134.0 (reviewed for 0.134–0.136), otelcol-contrib 0.139.0 (reviewed for 0.137–0.139)"},
 		"no version": {[3]string{"topology.yaml", ours, "tap"},
 			"the topology doesn't say which distribution and version collector agent runs (`distribution`, `version`)"},
 		"another distribution": {[3]string{"topology.yaml", ours, "distribution: otelcol-k8s, version: 0.139.0, tap"},
-			"no plugin models distribution otelcol-k8s; installed: otelcol-contrib 0.134.0 (reviewed for 0.134–0.136), otelcol-contrib 0.139.0 (reviewed for 0.137–0.139)"},
+			"no plugin models distribution otelcol-k8s; installed: otelcol-contrib 0.131.0 (reviewed for 0.130–0.133), otelcol-contrib 0.134.0 (reviewed for 0.134–0.136), otelcol-contrib 0.139.0 (reviewed for 0.137–0.139)"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r, log := run(t, fixture(t, tc.edit))

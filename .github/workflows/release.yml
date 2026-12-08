@@ -16,6 +16,7 @@ on:
     paths:
       - ".github/workflows/release.yml"
       - "dev/release/**"
+      - "dev/plugin-builds.sh"
   workflow_dispatch:
 
 permissions:
