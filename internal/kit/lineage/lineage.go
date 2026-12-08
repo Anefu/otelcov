@@ -88,6 +88,8 @@ type Log struct {
 	born     map[SignalID]int
 	stages   map[string]Stage
 	crossed  map[SignalID][]crossing
+	// entered counts the signals that entered each stage.
+	entered map[string]int
 }
 
 type crossing struct {
@@ -98,7 +100,7 @@ type crossing struct {
 // NewLog returns an empty log.
 func NewLog() *Log {
 	return &Log{signals: map[SignalID]Signal{}, born: map[SignalID]int{},
-		stages: map[string]Stage{}, crossed: map[SignalID][]crossing{}}
+		stages: map[string]Stage{}, crossed: map[SignalID][]crossing{}, entered: map[string]int{}}
 }
 
 // Record appends events, numbering them e1, e2, ... in the order received.
@@ -198,10 +200,11 @@ func (l *Log) Stage(node string) Stage {
 	return Stage{Fidelity: Real}
 }
 
-// Cross records that signals entered a stage. Only modelled stages are kept:
-// they leave no events when they change nothing (batch), yet answers depend
-// on them.
+// Cross records that signals entered a stage. Every stage counts them
+// (Entered); only modelled stages keep which ones: they leave no events when
+// they change nothing (batch), yet answers depend on them.
 func (l *Log) Cross(node string, ids []SignalID) {
+	l.entered[node] += len(ids)
 	if !l.Stage(node).Modelled() {
 		return
 	}
@@ -222,6 +225,10 @@ func (l *Log) Crossed(id SignalID, before int) []string {
 	}
 	return out
 }
+
+// Entered is how many signals entered a stage: whether recorded data
+// reached it (decision 77).
+func (l *Log) Entered(node string) int { return l.entered[node] }
 
 // Mark is the current point in the log's sequence.
 func (l *Log) Mark() int { return l.seq }

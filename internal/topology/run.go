@@ -212,6 +212,15 @@ func (r *Runner) flow(ctx context.Context, coll string, receivers map[string]boo
 func (r *Runner) export(ctx context.Context, coll, exp string, items []unit.Metric, depth int) error {
 	key := coll + "/exporters/" + exp
 	node := exporterName(coll, exp)
+	if collector.Type(exp) != RemoteWriteExporter {
+		// A stage crosses itself; a join or an external exporter only
+		// counts what reached it.
+		ids := make([]lineage.SignalID, len(items))
+		for i, it := range items {
+			ids[i] = it.ID
+		}
+		r.log.Cross(node, ids)
+	}
 	for _, e := range r.f.External {
 		if e == key {
 			return r.record(node, eachEvent(items, lineage.Event{Node: node, Action: lineage.Exported,
@@ -387,6 +396,14 @@ func processorName(cfg *collector.Config, c Collector, coll, pid, id string) str
 
 // exporterName is an exporter's node name in lineage.
 func exporterName(coll, exp string) string { return coll + "/" + exp }
+
+// ProcessorName is a processor's node name in lineage (processorName).
+func ProcessorName(cfg *collector.Config, c Collector, coll, pid, id string) string {
+	return processorName(cfg, c, coll, pid, id)
+}
+
+// ExporterName is an exporter's node name in lineage.
+func ExporterName(coll, exp string) string { return exporterName(coll, exp) }
 
 // processorNode builds a processor's stage and records its fidelity, so
 // answers can say which stages they depend on.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -71,5 +72,59 @@ func TestVersionCommand(t *testing.T) {
 		if !strings.HasPrefix(got, "otelcov ") || !strings.Contains(got, want) {
 			t.Errorf("version output lacks %q:\n%s", want, got)
 		}
+	}
+}
+
+// The gate blocks a change that loses coverage until the losses are
+// acknowledged, and writes the evidence and its in-toto statement.
+func TestGateCommand(t *testing.T) {
+	dir := t.TempDir()
+	base, head := filepath.Join(dir, "base"), filepath.Join(dir, "head")
+	for _, d := range []string{base, head} {
+		if err := os.CopyFS(d, os.DirFS("../../testdata/agent-gateway")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The team-condition PR (scenario 02's change) as a change to gateway.yaml.
+	pr, err := os.ReadFile(filepath.Join(head, "collector/gateway-pr.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(head, "collector/gateway.yaml"), pr, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	scenarioFile := filepath.Join(head, "scenarios/01-baseline.yaml")
+	evidence, statement := filepath.Join(dir, "evidence.json"), filepath.Join(dir, "statement.json")
+
+	var out, errOut bytes.Buffer
+	code := run([]string{"gate", "-base", base, "-head", head, "-out", evidence, "-statement", statement, scenarioFile}, &out, &errOut)
+	if code != 1 || !strings.Contains(out.String(), "gate: blocked, 2 finding(s) need a reviewer's acknowledgement") {
+		t.Fatalf("exit %d:\n%s\n%s", code, out.String(), errOut.String())
+	}
+	var ev struct {
+		Items []struct{ ID string } `json:"items"`
+	}
+	b, err := os.ReadFile(evidence)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(b, &ev); err != nil || len(ev.Items) != 2 {
+		t.Fatalf("evidence: %v %s", err, b)
+	}
+	if b, err := os.ReadFile(statement); err != nil || !strings.Contains(string(b), `"_type": "https://in-toto.io/Statement/v1"`) {
+		t.Fatalf("statement: %v %s", err, b)
+	}
+
+	acks := "acknowledgements:\n"
+	for _, it := range ev.Items {
+		acks += "  - {id: " + it.ID + ", by: reviewer}\n"
+	}
+	ackFile := filepath.Join(dir, "acks.yaml")
+	if err := os.WriteFile(ackFile, []byte(acks), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if code := run([]string{"gate", "-base", base, "-head", head, "-ack", ackFile, scenarioFile}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "gate: pass") {
+		t.Errorf("acknowledged: exit %d:\n%s", code, out.String())
 	}
 }

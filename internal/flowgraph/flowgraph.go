@@ -72,3 +72,31 @@ func (g *Graph) Has(id string) bool {
 	}
 	return false
 }
+
+// Reaches reports whether data at node from can flow to node to: from is to,
+// or a path of edges leads from one to the other.
+func (g *Graph) Reaches(from, to string) bool {
+	if from == to {
+		return true
+	}
+	next := map[string][]string{}
+	for _, e := range g.Edges {
+		next[e.From] = append(next[e.From], e.To)
+	}
+	seen := map[string]bool{from: true}
+	queue := []string{from}
+	for len(queue) > 0 {
+		n := queue[0]
+		queue = queue[1:]
+		for _, m := range next[n] {
+			if m == to {
+				return true
+			}
+			if !seen[m] {
+				seen[m] = true
+				queue = append(queue, m)
+			}
+		}
+	}
+	return false
+}

@@ -4,6 +4,7 @@ package route
 import (
 	"fmt"
 	"reflect"
+	"sort"
 	"strings"
 
 	amconfig "github.com/prometheus/alertmanager/config"
@@ -136,4 +137,99 @@ func (n *Node) Receivers() []string {
 		out = append(out, rc.Name)
 	}
 	return out
+}
+
+// Route is one route of the routing tree, for comparing configs (decision
+// 78).
+type Route struct {
+	// Key names the route by its matchers and its parents', from the root:
+	// "" for the root, then one "/"-separated segment per level.
+	Key string
+	// Parent is the parent's key; the root has none.
+	Parent string
+	Root   bool
+	// Receiver is where the route sends alerts.
+	Receiver string
+	// Settings is everything else that decides what the route does, as
+	// text to compare: options, continue, intervals.
+	Settings string
+}
+
+// Label describes the route for people.
+func (r Route) Label() string {
+	if r.Root {
+		return "the root route (to " + r.Receiver + ")"
+	}
+	return "route " + r.Key + " (to " + r.Receiver + ")"
+}
+
+// Routes lists every route, parents before children.
+func (n *Node) Routes() []Route {
+	var out []Route
+	var walk func(r *dispatch.Route, parent string, root bool)
+	walk = func(r *dispatch.Route, parent string, root bool) {
+		key := ""
+		if !root {
+			key = parent + "/" + matchers(r)
+		}
+		var groupBy []string
+		for l := range r.RouteOpts.GroupBy {
+			groupBy = append(groupBy, string(l))
+		}
+		sort.Strings(groupBy)
+		o := r.RouteOpts
+		settings := fmt.Sprintf("receiver=%s group_by=%v all=%v wait=%s interval=%s repeat=%s continue=%v mute=%v active=%v",
+			o.Receiver, groupBy, o.GroupByAll, o.GroupWait, o.GroupInterval, o.RepeatInterval, r.Continue, o.MuteTimeIntervals, o.ActiveTimeIntervals)
+		out = append(out, Route{Key: key, Parent: parent, Root: root, Receiver: r.RouteOpts.Receiver, Settings: settings})
+		for _, c := range r.Routes {
+			walk(c, key, false)
+		}
+	}
+	walk(n.root, "", true)
+	return out
+}
+
+func matchers(r *dispatch.Route) string {
+	ms := make([]string, len(r.Matchers))
+	for i, m := range r.Matchers {
+		ms[i] = m.String()
+	}
+	return strings.Join(ms, ",")
+}
+
+// PathKeys gives the keys of the routes in a routed event's route path
+// (detail "route"), root first.
+func PathKeys(path []any) []string {
+	var out []string
+	key := ""
+	for i, step := range path {
+		m, _ := step.(map[string]any)
+		if i > 0 {
+			var ms []string
+			list, _ := m["matchers"].([]any)
+			for _, x := range list {
+				s, _ := x.(string)
+				ms = append(ms, s)
+			}
+			key += "/" + strings.Join(ms, ",")
+		}
+		out = append(out, key)
+	}
+	return out
+}
+
+// ReceiverConfig is a receiver's config as text to compare, with secrets
+// masked as Alertmanager masks them; "" for an unknown receiver.
+func (n *Node) ReceiverConfig(name string) string {
+	for _, rc := range n.cfg.Receivers {
+		if rc.Name == name {
+			return amconfig.Config{Receivers: []amconfig.Receiver{rc}}.String()
+		}
+	}
+	return ""
+}
+
+// InhibitRules is the inhibit rules as text to compare.
+func (n *Node) InhibitRules() string {
+	return amconfig.Config{InhibitRules: n.cfg.InhibitRules}.String()
 }

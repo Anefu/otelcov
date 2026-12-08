@@ -86,6 +86,19 @@ The topology file is checked on every run: an exporter sending to the wrong port
 
 `-json` prints the full report, with every signal and lineage event. `-html report.html` writes one self-contained page for all the scenarios: a coverage matrix, and for any pod its route through the stack, with what each node did to its signal and where the route breaks. The exit status is 1 when anything is not covered, modelled or not, so it can gate CI.
 
+### Gating a change
+
+`otelcov gate` checks a change before it merges. It runs a scenario on two checkouts, the target branch's and the change's, on the same recording, and lists what the change does to coverage:
+
+```console
+$ cd pr-checkout && otelcov gate -base ../main-checkout -out evidence.json -statement evidence.intoto.json scenarios/staging.yaml
+gate: blocked, 2 finding(s) need a reviewer's acknowledgement
+  i7f10039f05  difference  unrequested    vllm-memory-watched inference/vllm-chat-…: covered (modelled) via inference-pager → not covered at rule/team:vllm_memory_bytes:max
+  ...
+```
+
+Every difference blocks until a reviewer acknowledges it, and so does anything otelcov can't vouch for: an unchanged answer whose path the change reaches through a step otelcov only models, a changed rule, route or processor that no recorded data reached, a removed requirement. Acknowledgements go in a file (`-ack acks.yaml`, by finding ID) for now. The evidence lists every input with its SHA-256, and `-statement` writes it as an in-toto statement, unsigned for now. The format is in [docs/evidence.md](docs/evidence.md).
+
 ## Try it on a cluster
 
 [`dev/kind/`](dev/kind/) runs daemonset agents, a gateway, Mimir and Alertmanager on a local kind cluster with Tilt. You capture what the agents record, run otelcov on it, and compare its answers with what Mimir and Alertmanager really did, including for a pull request you then deploy.

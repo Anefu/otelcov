@@ -1,6 +1,7 @@
 // Command otelcov checks OpenTelemetry monitoring coverage.
 //
 //	otelcov scenario [-root dir] [-json] [-html report.html] scenario.yaml...
+//	otelcov gate -base dir [-head dir] [-ack acks.yaml] [-out evidence.json] [-statement evidence.intoto.json] scenario.yaml...
 //	otelcov version
 //
 // It runs each scenario and prints, per requirement and pod, whether the pod's
@@ -8,8 +9,18 @@
 // -html it also writes one page showing every scenario: a coverage matrix and
 // each pod's route through the stack. The exit status is 1 when anything is
 // not covered (by the components' behavior or by otelcov's models), 2 on
-// errors. otelcov version prints otelcov's version and the stage plugins it
-// finds.
+// errors.
+//
+// otelcov gate is the PR gate (decisions 77, 78): it runs each scenario on
+// two checkouts, the target branch's (-base) and the change's (-head, default
+// the current directory), on the change's recording, and lists every
+// difference in coverage, every unchanged answer the change reaches through
+// a model, and every changed piece of config no recorded data reached. Each
+// blocks until acknowledged in the -ack file. The exit status is 1 while
+// anything blocks. -out writes the evidence as JSON, -statement as an in-toto
+// statement (unsigned).
+//
+// otelcov version prints otelcov's version and the stage plugins it finds.
 package main
 
 import (
@@ -23,6 +34,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Anefu/otelcov/internal/gate"
 	"github.com/Anefu/otelcov/internal/htmlreport"
 	"github.com/Anefu/otelcov/internal/kit/lineage"
 	"github.com/Anefu/otelcov/internal/kit/version"
@@ -37,6 +49,7 @@ func main() {
 
 const usage = `usage:
   otelcov scenario [-root dir] [-plugins dir] [-json] [-html report.html] scenario.yaml...
+  otelcov gate -base dir [-head dir] [-plugins dir] [-ack acks.yaml] [-out evidence.json] [-statement evidence.intoto.json] scenario.yaml...
   otelcov version [-plugins dir]
 
 Stage plugins (otelcov-plugin-*) are found in -plugins, else $OTELCOV_PLUGINS,
@@ -68,6 +81,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 				filepath.Base(p.Path), p.Distribution, p.Version, p.Reviewed, p.Modules["collector-contrib"], p.Modules["pdata"])
 		}
 		return 0
+	}
+	if len(args) >= 1 && args[0] == "gate" {
+		return runGate(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || args[0] != "scenario" {
 		fmt.Fprintln(stderr, usage)
@@ -228,4 +244,108 @@ func modelled(nodes []string, stages map[string]lineage.Stage) string {
 		parts[i] = strings.Join(by[what], ", ") + " (" + what + ")"
 	}
 	return strings.Join(parts, "; ")
+}
+
+func runGate(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("gate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	base := fs.String("base", "", "the target branch's checkout (required)")
+	head := fs.String("head", ".", "the change's checkout; scenario files are in it")
+	plugins := fs.String("plugins", "", pluginsHelp)
+	ackFile := fs.String("ack", "", "reviewers' acknowledgements (YAML or JSON)")
+	out := fs.String("out", "", "write the evidence as JSON to this file")
+	statement := fs.String("statement", "", "write the evidence as an in-toto statement to this file")
+	asJSON := fs.Bool("json", false, "print the evidence as JSON")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if *base == "" || fs.NArg() == 0 {
+		fmt.Fprintln(stderr, "gate needs -base and at least one scenario file")
+		return 2
+	}
+	var acks []gate.Ack
+	if *ackFile != "" {
+		var err error
+		if acks, err = gate.LoadAcks(*ackFile); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+	}
+	ev, err := gate.Run(context.Background(), gate.Options{Base: *base, Head: *head, Scenarios: fs.Args(), PluginDir: *plugins, Acks: acks})
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	write := func(path string, v any) bool {
+		if path == "" {
+			return true
+		}
+		f, err := os.Create(path)
+		if err == nil {
+			err = gate.WriteJSON(f, v)
+			if cerr := f.Close(); err == nil {
+				err = cerr
+			}
+		}
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return false
+		}
+		fmt.Fprintf(stderr, "wrote %s\n", path)
+		return true
+	}
+	if !write(*out, ev) || !write(*statement, ev.Statement()) {
+		return 2
+	}
+	if *asJSON {
+		if err := gate.WriteJSON(stdout, ev); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+	} else {
+		printGate(stdout, ev)
+	}
+	if ev.Verdict != "pass" {
+		return 1
+	}
+	return 0
+}
+
+func printGate(w io.Writer, ev *gate.Evidence) {
+	blocking := 0
+	for _, it := range ev.Items {
+		if it.Blocking && it.Acknowledged == nil {
+			blocking++
+		}
+	}
+	if ev.Verdict == "pass" {
+		fmt.Fprintf(w, "gate: pass\n")
+	} else {
+		fmt.Fprintf(w, "gate: blocked, %d finding(s) need a reviewer's acknowledgement\n", blocking)
+	}
+	for _, it := range ev.Items {
+		fmt.Fprintf(w, "  %s  %-11s %-14s %s\n", it.ID, it.Kind, it.Status, it.Summary)
+		for _, u := range it.Unproven {
+			fmt.Fprintf(w, "        unproven: %s\n", u)
+		}
+		if a := it.Acknowledged; a != nil {
+			line := "acknowledged by " + a.By
+			if a.At != "" {
+				line += " at " + a.At
+			}
+			if a.Note != "" {
+				line += ": " + a.Note
+			}
+			fmt.Fprintf(w, "        %s\n", line)
+		}
+	}
+	for _, a := range ev.Acknowledgements {
+		if a.Stale {
+			fmt.Fprintf(w, "  acknowledgement %s by %s matches no finding (the change may have moved on)\n", a.ID, a.By)
+		}
+	}
+	fmt.Fprintf(w, "  unchanged and proven: %d answer(s)\n", ev.Unchanged)
+	for _, p := range ev.Problems {
+		fmt.Fprintf(w, "  %s (%s): %s: %s: %s\n", p.Side, p.Scenario, p.Severity, p.Where, p.Message)
+	}
 }

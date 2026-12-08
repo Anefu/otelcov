@@ -45,6 +45,10 @@ type Result struct {
 	// Plugins are the stage plugins the run used.
 	Plugins []pluginhost.Info
 
+	// Inputs the run read: the snapshot metadata and the topology.
+	Snapshot *Snapshot
+	Topology *topology.File
+
 	pods []corev1.Pod
 }
 
@@ -155,7 +159,8 @@ func Run(ctx context.Context, s *Scenario) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	res := &Result{Log: log, Series: map[string][]unit.Metric{}, Problems: append(problems, val.Problems...), Flow: flow, pods: pods, Plugins: host.Used()}
+	res := &Result{Log: log, Series: map[string][]unit.Metric{}, Problems: append(problems, val.Problems...), Flow: flow, pods: pods, Plugins: host.Used(),
+		Snapshot: snap, Topology: topo}
 	for _, name := range topology.Names(topo.Backends) {
 		res.Flow.AddNode(topology.BackendFlowNode(name, topo.Backends[name].Type))
 		b := topo.Backends[name]
@@ -295,18 +300,29 @@ func Report(ctx context.Context, s *Scenario) (*report.Report, error) {
 
 // ReportWithFlow is Report, plus the scenario's flow graph.
 func ReportWithFlow(ctx context.Context, s *Scenario) (*report.Report, flowgraph.Graph, error) {
-	res, err := Run(ctx, s)
-	if err != nil {
-		return nil, flowgraph.Graph{}, err
-	}
 	reqs, err := requirements.Load(s.Requirements)
 	if err != nil {
 		return nil, flowgraph.Graph{}, fmt.Errorf("requirements: %w", err)
+	}
+	rep, res, err := Answer(ctx, s, reqs)
+	if err != nil {
+		return nil, flowgraph.Graph{}, err
+	}
+	return rep, res.Flow, nil
+}
+
+// Answer runs the scenario and answers the given requirements, rather than
+// the scenario's own (the PR gate checks both checkouts' requirements in
+// both runs, decision 78).
+func Answer(ctx context.Context, s *Scenario, reqs []requirements.Requirement) (*report.Report, *Result, error) {
+	res, err := Run(ctx, s)
+	if err != nil {
+		return nil, nil, err
 	}
 	rep := report.Build(s.Name, s.EvalTime, res.Log, reqs, res.pods)
 	rep.Problems = append(res.Problems, rep.Problems...)
 	for _, p := range res.Plugins {
 		rep.Otelcov.Plugins = append(rep.Otelcov.Plugins, version.Plugin{Distribution: p.Distribution, Version: p.Version, Reviewed: p.Reviewed, Modules: p.Modules})
 	}
-	return rep, res.Flow, nil
+	return rep, res, nil
 }
