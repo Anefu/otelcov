@@ -432,6 +432,7 @@ Other deployment patterns and backends come later, as adapters.
 | 76 | Collectors 0.134–0.136 get **a collector plugin built from contrib 0.134**, beside the one built from 0.139, and the host picks the build whose reviewed range holds the deployed version: from contrib 0.137 the remote-write exporter names some labels differently (repeated separators collapse, target_info keeps a leading underscore, names that become only underscores are refused), so one 0.139 build can't speak for 0.134. **Built as Go modules with a shared kit** (2026-12-02): the core, `internal/kit` (shared code, requiring contrib 0.134's versions), `pkg/plugin`, the plugin's code (`internal/plugins/otelcolcontrib`, requiring contrib 0.134 as the lowest) and one small build module per contrib version that pins it; `go.work` holds all but the 0.134 build | Tell the plugin each collector's version and mark series whose names the old rules would name differently `unverified`; rename them the old way (modelled); model remote write for 0.137–0.139 only. Build mechanism: one source tree with a second `go.mod` (`-modfile`) and build tags; a generated copy of the plugin's code as its own module | Owner's choice. The old version's own code is the reference, not otelcov's reading of it (an independent oracle); upgrades will need per-version builds anyway. Modules: a conventional Go layout without generated code, where each build's versions are only what it requires |
 | 77 | The evidence report (decision 55's record step, and the rest of decision 56's bar), after remote write: a PR gate diffs coverage before and after a change on the same recording; **a difference is intended only when a reviewer acknowledges it** in the PR (no intent stated up front), otherwise unrequested; **unproven** marks differences, or unchanged answers, that **rest on modelled or unverified steps**, and changes to config (a statement, rule or route) that **no recorded data reached**; the report carries **every input hashed in an in-toto statement, unsigned for now** (signing when a partner asks). Built after remote write | Intent: a file in the change, protected like policies; a block in the PR description. Signing: Sigstore keyless in CI (public transparency log); an own key. Order: report first | Owner's choice. The report is the first instance of a family of behavioural-evidence tools (past vs present); remote write first so otelcov can run on the owner's stack |
 | 78 | The PR gate's mechanics (decision 77): `otelcov gate` runs each scenario on **two checkouts** given as directories (`-base`, `-head`), so otelcov never runs git; both runs use the head's recording and evaluation time. **Acknowledgements come from a file** (`-ack`, finding IDs, who, when) for now; wiring it to pull requests comes later. **The gate fails on unrequested and unproven findings** until acknowledged: differences, unchanged answers the change reaches through a model, config no recorded data reached, removed or edited requirements. Both runs check **both checkouts' requirements**, merged by ID. **An unchanged answer is unproven only where the change reaches a step it rests on that otelcov models, simulates or can't model** (the changed component is that step, or data flows from it there): the owner asked for the best option, and this is otelcov's pick | Base: otelcov reads git (`-base origin/main`); two scenario files. Acks: a comment command read by a GitHub Action; an approving review after the latest report. Blocking: any unrequested change, gains included, unproven reported only; unrequested losses only. Requirements: the PR's for both runs; each run its own. Unchanged answers: every one resting on a model (decision 77 read literally); none | Owner's choices, except the last. Two checkouts keep otelcov independent of git and any CI; the ack file keeps the core platform-neutral. Merged requirements show a removed requirement instead of dropping it silently. With batch in nearly every pipeline, counting every modelled unchanged answer would make every change need an acknowledgement; a model that gets the same config and data in both runs gives the same result in both, so only answers the change reaches through a model can differ unseen. Differences keep decision 77's rule: any model either answer rests on is listed |
+| 79 | Releases are **binaries on GitHub releases**: on a `v*` tag a workflow builds the CLI and both plugin builds for linux and darwin (amd64, arm64), one archive per platform with LICENSE, README and third-party notices, a checksums file, **signed build provenance** (GitHub artifact attestations, Sigstore keyless, public transparency log), and publishes the release with the tag's message as notes. The first is **v0.139.0, now, as a preview** (a pre-release; v0 releases are pre-releases). Replaces decision 63's tags-only `go install` | `go install` from per-module tags (six tags and three commits per release, since the module split); binaries plus a container image for CI. Version: own SemVer (v0.1.0). Timing: after a kind lab run at collector 0.139; after decision 56's bar. Provenance: checksums only, signing later | Owner's choices. Since decision 76 the go.mod files point at local folders and the plugins are separate modules, so `go install …@tag` no longer works. One download with the plugins already next to the CLI; provenance from the first so partners can check what they run. Decision 63's version rule stays: the newest collector-contrib modeled |
 
 ## Defaults in the fixtures, not yet confirmed by the owner
 
@@ -674,23 +675,21 @@ GOFLAGS=-mod=vendor go test ./... ./internal/kit/... ./internal/plugins/otelcolc
 - **Never `go work sync`**: it writes the workspace's versions into every module's `go.mod`, raising the plugin code's lowest versions to 0.139.
 - With normal network access (e.g. on a laptop or in CI), plain `go test ./...` works; vendoring isn't needed.
 
-### Releasing (decision 63)
+### Releasing (decisions 63, 79)
 
-Install both the CLI and the stage plugins; otelcov finds plugins next to its binary:
-
-```sh
-go install github.com/Anefu/otelcov/cmd/...@v0.139.0 && otelcov version
-```
-
+Releases are archives on GitHub releases, built by `.github/workflows/release.yml` (`dev/release/build.sh`, notices from `dev/release/notices`). A push that changes the release tooling runs it as a dry run, which keeps the archives as a workflow artifact.
 
 ```sh
-# Tag main with v0.<collector-contrib minor>.<patch>; say in the tag message what changed, breaking changes first
-git tag -a v0.139.0 -m "..." && git push origin v0.139.0
-# Users install by tag; the binary then reports v0.139.0
-go install github.com/Anefu/otelcov/cmd/otelcov@v0.139.0 && otelcov version
+# 1. main is green (ci, vendor, mimir-conformance) and the last dry run passed.
+# 2. Write the notes (docs/releases/<version>.md): what changed, breaking format changes first.
+# 3. Tag main with v0.<newest collector-contrib minor modeled>.<patch> and push the tag; the workflow
+#    builds, attests and publishes. Tag pushes are blocked from Claude's sessions: the owner pushes it.
+git tag -a v0.139.0 -F docs/releases/v0.139.0.md && git push origin v0.139.0
+# 4. Check: the release has 4 archives and the checksums; an archive verifies and reports the version.
+gh attestation verify otelcov_v0.139.0_linux_amd64.tar.gz -R Anefu/otelcov
 ```
 
-A local `go build` reports a pseudo-version from git (`v0.0.0-<date>-<commit>`, `+dirty` with uncommitted changes); `go run` and tests report `devel`. Golden tests don't compare the report's `otelcov` section.
+Binaries built at a tag report it (`otelcov version`; Go stamps the version from the tag). The build fails if the tree changes during it (Go would stamp `+dirty`), if the CLI doesn't report the tag, or if a module has no licence file. A local `go build` reports a pseudo-version from git (`v0.0.0-<date>-<commit>`, `+dirty` with uncommitted changes); `go run` and tests report `devel`. Golden tests don't compare the report's `otelcov` section.
 
 ### Running
 
@@ -781,6 +780,9 @@ internal/nodes/...        the core's nodes: source, sdk-env, the Mimir model, ru
 .github/workflows/ci.yml      gofmt, tidy (every module), vet, tests (the workspace, and the plugin at 0.134), protocol code
 .github/workflows/vendor.yml  vendors dependencies onto deps/<branch>: the workspace, and the 0.134 build
 .github/workflows/mimir-conformance.yml  the Mimir model against real Mimir 3.0.0 and 3.2.6, nightly and on model changes
+.github/workflows/release.yml  release archives, provenance and the GitHub release on v* tags; dry runs when the tooling changes
+dev/release/              build.sh (archives, checksums, checks) and notices (third-party licences of what the binaries link)
+docs/releases/            release notes, one file per version (the tag's message)
 testdata/thin-slice/      fixtures for the first slice; see its README
 testdata/agent-gateway/   daemonset agents + gateway fixtures; see its README
 dev/kind/                 kind lab: Tiltfile, manifests, configs, demo app, capture/snapshot/compare; see its README

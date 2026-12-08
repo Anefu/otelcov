@@ -36,6 +36,20 @@ apps → collectors (agent, gateway) → backends (Mimir, Loki) → recording ru
 - **Lineage that explains the break.** When a path breaks, the report follows it back to the root cause, including things that *didn't* happen (see Usage).
 - **Honest about limits.** Anything otelcov can't model or attribute is reported as `unverified`, never guessed.
 
+## Install
+
+Each release has an archive per platform (linux and macOS, amd64 and arm64) with `otelcov` and its stage plugins, which must stay in the same directory:
+
+```console
+$ V=v0.139.0 P=darwin_arm64
+$ gh release download $V -R Anefu/otelcov -p "otelcov_${V}_${P}.tar.gz" -p "otelcov_${V}_checksums.txt"
+$ shasum -a 256 -c --ignore-missing otelcov_${V}_checksums.txt      # sha256sum on Linux
+$ gh attestation verify otelcov_${V}_${P}.tar.gz -R Anefu/otelcov  # built by this repository's release workflow
+$ tar -xzf otelcov_${V}_${P}.tar.gz && otelcov_${V}_${P}/otelcov version
+```
+
+v0 releases are previews: formats can change in any of them, and the release notes say when they do.
+
 ## Usage
 
 otelcov runs *scenarios*: a snapshot (the recordings, one per tapped collector instance, and what was running when they were made), the config under test (pods, and a topology file naming the collector, Mimir, rules and Alertmanager configs and how they connect) and coverage requirements.
