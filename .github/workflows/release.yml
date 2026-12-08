@@ -1,0 +1,77 @@
+name: release
+
+# Releases (decision 79): on a v* tag, builds the CLI and both otelcol-contrib
+# plugin builds for linux and darwin (amd64, arm64), attests their build
+# provenance (Sigstore keyless, recorded in the public transparency log),
+# and publishes a GitHub release with the archives and checksums, the
+# annotated tag's message as notes. v0 releases are pre-releases.
+#
+# A push that changes the release tooling, or a manual run, does everything
+# but attest and publish (a dry run) and keeps the archives as a workflow
+# artifact.
+on:
+  push:
+    tags: ["v*"]
+    branches-ignore: ["deps/**"]
+    paths:
+      - ".github/workflows/release.yml"
+      - "dev/release/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # publish the release
+      id-token: write # sign the attestations
+      attestations: write
+      artifact-metadata: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Tags, so Go stamps the tag as the CLI's version.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Version
+        id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            echo "version=$GITHUB_REF_NAME" >>"$GITHUB_OUTPUT"
+          else
+            echo "version=dry-run-$(git rev-parse --short=8 HEAD)" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        run: dev/release/build.sh "${{ steps.version.outputs.version }}" dist
+
+      - name: Attest build provenance
+        if: github.ref_type == 'tag'
+        uses: actions/attest@v4
+        with:
+          subject-path: dist/*.tar.gz
+
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          prerelease=""
+          case "$VERSION" in v0.*) prerelease=--prerelease ;; esac
+          gh release create "$VERSION" dist/*.tar.gz dist/*_checksums.txt \
+            --verify-tag --notes-from-tag --title "otelcov $VERSION" $prerelease
+
+      - name: Keep the dry run's archives
+        if: github.ref_type != 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
