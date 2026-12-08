@@ -47,14 +47,24 @@ if [ -n "$(git status --porcelain)" ]; then
 	exit 1
 fi
 
-# The binaries for this machine: the CLI reports the version and finds both
-# plugins next to it.
+# The binaries for this machine: the CLI reports the version, finds both
+# plugins next to it, and runs a scenario.
 host="otelcov_${version}_$(go env GOOS)_$(go env GOARCH)"
 check=$(mktemp -d)
 tar -C "$check" -xzf "$out/$host.tar.gz"
 got=$("$check/$host/otelcov" version)
 echo "$got"
+# And answers a scenario with them: the sidecar bug, not covered (exit 1).
+set +e
+run=$("$check/$host/otelcov" scenario testdata/thin-slice/scenarios/02-sidecar-added.yaml)
+code=$?
+set -e
 rm -r "$check"
+if [ $code -ne 1 ] || [[ "$run" != *"NOT COVERED"*"inference/vllm-embed"* ]]; then
+	echo "the archive's otelcov didn't answer the thin slice's sidecar scenario (exit $code):" >&2
+	echo "$run" >&2
+	exit 1
+fi
 case "$version" in
 v*) [[ "$got" == "otelcov $version"$'\n'* ]] || { echo "the CLI doesn't report $version" >&2; exit 1; } ;;
 esac
