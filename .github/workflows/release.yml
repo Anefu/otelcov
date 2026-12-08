@@ -50,13 +50,14 @@ jobs:
           fi
 
       - name: Build
-        run: dev/release/build.sh "${{ steps.version.outputs.version }}" dist
+        # Outside the checkout: Go would stamp binaries +dirty for an untracked folder.
+        run: dev/release/build.sh "${{ steps.version.outputs.version }}" "$RUNNER_TEMP/dist"
 
       - name: Attest build provenance
         if: github.ref_type == 'tag'
         uses: actions/attest@v4
         with:
-          subject-path: dist/*.tar.gz
+          subject-path: ${{ runner.temp }}/dist/*.tar.gz
 
       - name: Publish
         if: github.ref_type == 'tag'
@@ -66,7 +67,7 @@ jobs:
         run: |
           prerelease=""
           case "$VERSION" in v0.*) prerelease=--prerelease ;; esac
-          gh release create "$VERSION" dist/*.tar.gz dist/*_checksums.txt \
+          gh release create "$VERSION" "$RUNNER_TEMP"/dist/*.tar.gz "$RUNNER_TEMP"/dist/*_checksums.txt \
             --verify-tag --notes-from-tag --title "otelcov $VERSION" $prerelease
 
       - name: Keep the dry run's archives
@@ -74,4 +75,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: dist
-          path: dist/
+          path: ${{ runner.temp }}/dist/

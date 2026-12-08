@@ -5,13 +5,21 @@
 #
 #   dev/release/build.sh <version> <out dir>
 #
-# Run from the repository root with modules downloadable (not -mod=vendor).
+# Run from the repository root with modules downloadable (not -mod=vendor),
+# with the out dir outside the repository.
 # For a tag, the CLI must report that version; the tree must stay clean, or
 # Go would stamp the binaries +dirty.
 set -euo pipefail
 
 version=$1
 out=$(mkdir -p "$2" && cd "$2" && pwd)
+case "$out/" in
+"$(pwd)/"*)
+	# Go counts untracked files too: binaries would be stamped +dirty.
+	echo "write the archives outside the repository, not to $out" >&2
+	exit 1
+	;;
+esac
 platforms="linux/amd64 linux/arm64 darwin/amd64 darwin/arm64"
 plugin0134=cmd/otelcov-plugin-otelcol-contrib-0.134
 export CGO_ENABLED=0 GOFLAGS=-mod=readonly
